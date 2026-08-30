@@ -29,21 +29,21 @@ ChatApp/
     └── src/
         ├── main.jsx
         ├── App.jsx
-        ├── firebase.js               # Firebase Config & Realtime DB setup
-        ├── index.css                 # Central Unified Stylesheet
+        ├── firebase.js       
+        ├── index.css             
         ├── utils/
-        │   ├── avatar.js             # User Avatar Generators & Fallbacks
-        │   ├── realtime.js           # Realtime DB Helpers
-        │   └── sound.js              # Web Audio Chimes
+        │   ├── avatar.js    
+        │   ├── realtime.js
+        │   └── sound.js
         └── components/
             ├── AuthModal.jsx
             ├── LoginModal.jsx
             ├── Sidebar.jsx
             ├── ChatHeader.jsx
             ├── ChatArea.jsx
-            ├── MessageItem.jsx       # Message Bubble & Image Attachment Rendering
-            ├── MessageInput.jsx      # Input Box, File Upload & Emoji Picker
-            ├── OnlineUsers.jsx       # Realtime Active Users Drawer
+            ├── MessageItem.jsx       
+            ├── MessageInput.jsx
+            ├── OnlineUsers.jsx     
             ├── CreateRoomModal.jsx
             ├── ImagePreviewModal.jsx
             ├── RoomSelectModal.jsx
