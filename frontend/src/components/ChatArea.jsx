@@ -2,110 +2,308 @@ import React, { useRef, useEffect, useState } from 'react';
 import ChatHeader from './ChatHeader';
 import MessageItem from './MessageItem';
 import MessageInput from './MessageInput';
-import { MessageSquare, SearchX } from 'lucide-react';
+import { formatDateHeader } from '../utils/security';
+
+const QUICK_REACTIONS = ['💜', '🔥', '🧠', '✅', '😂', '😮'];
 
 export default function ChatArea({
   activeRoom,
-  activeDMUser,
   messages,
   currentUser,
+  onlinePeers,
+  offlinePeers,
   typingUsers,
   searchQuery,
   onSearchChange,
   soundEnabled,
   onToggleSound,
-  darkMode,
-  onToggleTheme,
-  showOnlinePanel,
-  onToggleOnlinePanel,
-  onToggleMobileSidebar,
-  onBackToRooms,
+  showMembersPanel,
+  onToggleMembersPanel,
+  onOpenMobileSidebar,
+  onQuickReturn,
   onOpenSettings,
   onSendMessage,
   onTypingStart,
   onTypingStop,
   onReactMessage,
   onDeleteMessage,
-  onClearAllMessages,
-  onImageClick
+  onImageClick,
+  onToast,
+  themeMode,
+  particleMode,
+  bgImageUrl,
+  bgDullness,
+  customPanelBg,
+  customHeaderBg
 }) {
   const messagesEndRef = useRef(null);
-  const [replyToMessage, setReplyToMessage] = useState(null);
+  const particleCanvasRef = useRef(null);
+  const panelRef = useRef(null);
 
-  // Filter messages based on header search query
+  const [replyToMessage, setReplyToMessage] = useState(null);
+  const [menuState, setMenuState] = useState(null); // { message, left, top }
+
+  // Filter messages by search query
   const filteredMessages = messages.filter((msg) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    const matchText = msg.text && msg.text.toLowerCase().includes(q);
-    const matchSender = msg.senderName && msg.senderName.toLowerCase().includes(q);
-    const matchFile = msg.file && msg.file.name && msg.file.name.toLowerCase().includes(q);
-    return matchText || matchSender || matchFile;
+    return (
+      (msg.text && msg.text.toLowerCase().includes(q)) ||
+      (msg.senderName && msg.senderName.toLowerCase().includes(q)) ||
+      (msg.file?.name && msg.file.name.toLowerCase().includes(q))
+    );
   });
 
-  // Auto scroll to bottom when new messages arrive
+  // Auto-scroll to bottom on new messages or typing changes
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, typingUsers]);
+  }, [messages.length, typingUsers.length, activeRoom?.id]);
+
+  // Close floating '^' menu on outside click or scroll
+  useEffect(() => {
+    if (!menuState) return;
+    const close = () => setMenuState(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [menuState]);
+
+  // Workspace Live Particle Engine (Stars, Bubbles, Petals/Leaves, Fireflies, Aqua Blush)
+  useEffect(() => {
+    const canvas = particleCanvasRef.current;
+    const panel = panelRef.current;
+    if (!canvas || !panel) return;
+
+    const ctx = canvas.getContext('2d');
+    let animId = null;
+    let particles = [];
+
+    const resize = () => {
+      canvas.width = panel.clientWidth || window.innerWidth;
+      canvas.height = panel.clientHeight || window.innerHeight;
+      const count = particleMode === 'none' ? 0 : 38;
+      particles = Array.from({ length: count }, (_, idx) => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        size: 2 + Math.random() * 5,
+        vx: (Math.random() - 0.5) * 0.55,
+        vy:
+          particleMode === 'bubbles'
+            ? -(0.3 + Math.random() * 0.7)
+            : 0.2 + Math.random() * 0.55,
+        phase: Math.random() * Math.PI * 2,
+        tint: idx % 2 === 0 ? 'aqua' : 'blush'
+      }));
+    };
+
+    const draw = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const isDark = themeMode === 'dark';
+
+      if (particleMode !== 'none') {
+        particles.forEach((p) => {
+          p.phase += 0.03;
+          p.x += p.vx + Math.sin(p.phase) * 0.25;
+          p.y += p.vy;
+
+          if (p.y < -14) p.y = canvas.height + 14;
+          if (p.y > canvas.height + 14) p.y = -14;
+          if (p.x < -14) p.x = canvas.width + 14;
+          if (p.x > canvas.width + 14) p.x = -14;
+
+          ctx.save();
+          if (particleMode === 'stars') {
+            const twinkle = 0.28 + 0.55 * Math.abs(Math.sin(p.phase));
+            ctx.fillStyle =
+              p.tint === 'aqua'
+                ? `rgba(94, 234, 212, ${twinkle})`
+                : isDark
+                ? `rgba(224, 231, 255, ${twinkle})`
+                : `rgba(124, 58, 237, ${twinkle * 0.7})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (particleMode === 'bubbles') {
+            ctx.strokeStyle =
+              p.tint === 'aqua'
+                ? 'rgba(94, 234, 212, 0.36)'
+                : 'rgba(244, 114, 182, 0.3)';
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * 1.4, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (particleMode === 'petals') {
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.phase);
+            ctx.fillStyle =
+              p.tint === 'blush'
+                ? 'rgba(244, 114, 182, 0.34)'
+                : 'rgba(94, 234, 212, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, p.size * 1.3, p.size * 0.65, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (particleMode === 'fireflies') {
+            const glow = 0.3 + 0.65 * Math.abs(Math.sin(p.phase * 1.3));
+            const color = p.tint === 'aqua' ? `rgba(94, 234, 212, ${glow})` : `rgba(250, 204, 21, ${glow})`;
+            ctx.fillStyle = color;
+            ctx.shadowColor = p.tint === 'aqua' ? 'rgba(94, 234, 212, 0.85)' : 'rgba(250, 204, 21, 0.8)';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        });
+      }
+
+      animId = requestAnimationFrame(draw);
+    };
+
+    resize();
+    draw();
+    window.addEventListener('resize', resize);
+
+    return () => {
+      if (animId) cancelAnimationFrame(animId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [particleMode, themeMode]);
+
+  const handleOpenBubbleMenu = (message, anchorEl) => {
+    if (!anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const menuW = 184;
+    const menuH = 172;
+    let left = rect.left - menuW + 24;
+    let top = rect.bottom + 6;
+
+    if (left < 12) left = 12;
+    if (left + menuW > window.innerWidth - 12) left = window.innerWidth - menuW - 12;
+    if (top + menuH > window.innerHeight - 75) top = rect.top - menuH - 6;
+
+    setMenuState({ message, left, top });
+  };
+
+  const handleCopyMessage = async (msg) => {
+    const textToCopy = msg.isCharacter ? msg.character : msg.text || msg.file?.name || '';
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
+        const temp = document.createElement('textarea');
+        temp.value = textToCopy;
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        document.body.removeChild(temp);
+      }
+      onToast?.('Copied to clipboard');
+    } catch {
+      onToast?.('Could not copy message');
+    }
+    setMenuState(null);
+  };
+
+  // Render messages grouped under WhatsApp-style date headers
+  let lastDateHeader = null;
 
   return (
-    <main className="chat-area">
+    <section
+      ref={panelRef}
+      className="workspace-chat-panel"
+      style={customPanelBg ? { background: customPanelBg } : undefined}
+    >
+      {/* Dynamic Background Image Layer */}
+      <div
+        className="chat-bg-image-layer"
+        style={{
+          backgroundImage: bgImageUrl ? `url("${bgImageUrl}")` : 'none',
+          opacity: bgImageUrl ? 1 : 0
+        }}
+      />
+
+      {/* Dullness / Dimming Overlay Layer */}
+      <div
+        className="chat-bg-dim-layer"
+        style={{ opacity: ((bgDullness ?? 25) / 100).toFixed(2) }}
+      />
+
+      {/* Live Particle Canvas */}
+      <canvas ref={particleCanvasRef} className="chat-particle-canvas" />
+
+      {/* Fixed Top Chat Header */}
       <ChatHeader
         activeRoom={activeRoom}
-        activeDMUser={activeDMUser}
+        onlinePeers={onlinePeers}
+        offlinePeers={offlinePeers}
+        typingUsers={typingUsers}
         searchQuery={searchQuery}
         onSearchChange={onSearchChange}
         soundEnabled={soundEnabled}
         onToggleSound={onToggleSound}
-        darkMode={darkMode}
-        onToggleTheme={onToggleTheme}
-        showOnlinePanel={showOnlinePanel}
-        onToggleOnlinePanel={onToggleOnlinePanel}
-        onToggleMobileSidebar={onToggleMobileSidebar}
-        onBackToRooms={onBackToRooms}
+        showMembersPanel={showMembersPanel}
+        onToggleMembersPanel={onToggleMembersPanel}
+        onOpenMobileSidebar={onOpenMobileSidebar}
+        onQuickReturn={onQuickReturn}
         onOpenSettings={onOpenSettings}
-        onClearAllMessages={onClearAllMessages}
+        customBgStyle={customHeaderBg}
       />
 
-      {/* Message Feed Area */}
-      <div className="messages-feed">
+      {/* Scrollable Messages Stream */}
+      <div className="messages-scroll-container">
         {filteredMessages.length === 0 ? (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', gap: '0.75rem', marginTop: '2rem' }}>
-            {searchQuery ? (
-              <>
-                <SearchX size={40} />
-                <span>No messages match your search.</span>
-              </>
-            ) : (
-              <>
-                <MessageSquare size={40} />
-                <span>No messages yet. Send the first message!</span>
-              </>
-            )}
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '0.84rem',
+              opacity: 0.65,
+              textAlign: 'center'
+            }}
+          >
+            {searchQuery
+              ? 'No messages match your search.'
+              : 'Shared room is quiet. Send a note or animated character below.'}
           </div>
         ) : (
-          filteredMessages.map((msg) => (
-            <MessageItem
-              key={msg.id}
-              message={msg}
-              currentUser={currentUser}
-              onReact={onReactMessage}
-              onReply={(targetMsg) => setReplyToMessage(targetMsg)}
-              onDelete={onDeleteMessage}
-              onImageClick={onImageClick}
-            />
-          ))
+          filteredMessages.map((msg) => {
+            const dateLabel =
+              msg.dateLabel || formatDateHeader(msg.createdAt || Date.now());
+            const showDateHeader = dateLabel !== lastDateHeader;
+            if (showDateHeader) lastDateHeader = dateLabel;
+
+            return (
+              <React.Fragment key={msg.id}>
+                {showDateHeader && (
+                  <div className="date-header-row">
+                    <span className="date-header-pill">{dateLabel}</span>
+                  </div>
+                )}
+                <MessageItem
+                  message={msg}
+                  currentUser={currentUser}
+                  isMenuOpenForMsg={menuState?.message?.id === msg.id}
+                  onOpenMenu={handleOpenBubbleMenu}
+                  onReact={onReactMessage}
+                  onImageClick={onImageClick}
+                />
+              </React.Fragment>
+            );
+          })
         )}
 
-        {/* Real-time Typing Indicator */}
+        {/* Live Typing Indicator Pill inside Chat Stream */}
         {typingUsers.length > 0 && (
-          <div className="typing-indicator">
+          <div className="typing-indicator-strip">
             <div className="typing-dots">
-              <div className="typing-dot" />
-              <div className="typing-dot" />
-              <div className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
             </div>
             <span>
-              {typingUsers.join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing...
+              {typingUsers.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ')}{' '}
+              {typingUsers.length === 1 ? 'is' : 'are'} typing...
             </span>
           </div>
         )}
@@ -113,7 +311,65 @@ export default function ChatArea({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Bottom Message Input Bar */}
+      {/* Floating '^' Bubble Action Menu */}
+      {menuState && (
+        <div
+          className="bubble-action-menu"
+          style={{ left: `${menuState.left}px`, top: `${menuState.top}px` }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="bubble-react-bar">
+            {QUICK_REACTIONS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                className="bubble-react-btn"
+                onClick={() => {
+                  onReactMessage(menuState.message.id, emoji);
+                  setMenuState(null);
+                }}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="bubble-menu-item"
+            onClick={() => {
+              setReplyToMessage(menuState.message);
+              setMenuState(null);
+            }}
+          >
+            <span>Reply</span>
+            <span style={{ opacity: 0.55 }}>↩</span>
+          </button>
+
+          <button
+            type="button"
+            className="bubble-menu-item"
+            onClick={() => handleCopyMessage(menuState.message)}
+          >
+            <span>Copy</span>
+            <span style={{ opacity: 0.55 }}>⎘</span>
+          </button>
+
+          <button
+            type="button"
+            className="bubble-menu-item danger"
+            onClick={() => {
+              onDeleteMessage(menuState.message.id);
+              setMenuState(null);
+            }}
+          >
+            <span>Delete</span>
+            <span style={{ opacity: 0.65 }}>⌫</span>
+          </button>
+        </div>
+      )}
+
+      {/* Fixed Bottom Composer */}
       <MessageInput
         replyToMessage={replyToMessage}
         onCancelReply={() => setReplyToMessage(null)}
@@ -121,6 +377,6 @@ export default function ChatArea({
         onTypingStart={onTypingStart}
         onTypingStop={onTypingStop}
       />
-    </main>
+    </section>
   );
 }

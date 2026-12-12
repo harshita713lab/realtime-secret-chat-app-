@@ -1,161 +1,231 @@
-import React from 'react';
-import { MessageSquare, Hash, Plus, LogOut, Settings } from 'lucide-react';
-import { handleAvatarError, getSafeAvatarUrl } from '../utils/avatar';
+import React, { useState } from 'react';
+import { sanitizeRoomName, sanitizeHandle } from '../utils/security';
 
 export default function Sidebar({
   currentUser,
   rooms,
-  currentRoomId,
-  activeDMUser,
-  onlineUsers,
-  unreadCounts,
-  onSelectRoom,
-  onSelectDM,
-  onOpenCreateRoomModal,
-  onOpenSettings,
-  onLogout,
+  activeRoomId,
+  roomPresenceMap = {},
+  unreadCounts = {},
+  themeMode,
+  customBgStyle,
   mobileOpen,
-  onCloseMobile
+  onCloseMobile,
+  onSelectRoom,
+  onConnectRoom,
+  onQuickReturn,
+  onToggleTheme,
+  onOpenSettings
 }) {
-  const otherUsers = onlineUsers.filter(u => u.id !== currentUser?.id);
+  const [roomInput, setRoomInput] = useState('');
+  const [personInput, setPersonInput] = useState('');
+
+  const handleConnectSubmit = (e) => {
+    e.preventDefault();
+    const cleanRoom = sanitizeRoomName(roomInput);
+    if (!cleanRoom) return;
+    const cleanPerson = personInput.trim() ? `@${sanitizeHandle(personInput) || personInput.trim().replace(/^@+/, '')}` : '';
+    onConnectRoom({ roomName: cleanRoom, personName: cleanPerson });
+    setRoomInput('');
+    setPersonInput('');
+    onCloseMobile();
+  };
 
   return (
-    <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
-      {/* Brand Header */}
-      <div className="sidebar-header">
-        <div className="app-brand">
-          <div className="brand-icon">
-            <MessageSquare size={22} />
+    <aside
+      className={`workspace-sidebar ${mobileOpen ? 'mobile-open' : ''}`}
+      style={customBgStyle ? { background: customBgStyle } : undefined}
+    >
+      {/* User Identity Pill & Quick Return */}
+      <div className="sidebar-identity-bar">
+        <div className="sidebar-user-meta">
+          <span className="presence-dot online" title="Online" />
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontFamily: 'var(--font-code)',
+                fontSize: '0.84rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+            >
+              @{currentUser?.username || 'scholar'}
+            </div>
+            <div
+              style={{
+                fontFamily: 'var(--font-code)',
+                fontSize: '0.68rem',
+                opacity: 0.62,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+            >
+              {currentUser?.uid || 'UID-LOCAL'}
+            </div>
           </div>
-          <span className="brand-name">ChatApp</span>
         </div>
+
+        <button
+          type="button"
+          className="pill-action-btn"
+          onClick={onQuickReturn}
+          title="Return to DSA Notes (Esc)"
+        >
+          Notes (Esc)
+        </button>
       </div>
 
-      <div className="sidebar-nav">
-        {/* Public Channels Section */}
-        <div className="sidebar-section">
-          <span className="sidebar-section-title">CHANNELS</span>
-          <button
-            className="btn-add-room"
-            onClick={onOpenCreateRoomModal}
-            title="Create New Room"
-          >
-            <Plus size={18} />
-          </button>
+      {/* Join / Create Shared Room Form */}
+      <form className="room-connector-box" onSubmit={handleConnectSubmit}>
+        <div className="connector-header">
+          <span>Connect Shared Room</span>
+          <span style={{ fontFamily: 'var(--font-code)', fontSize: '0.62rem', opacity: 0.7 }}>
+            Room + Person
+          </span>
         </div>
 
+        <input
+          type="text"
+          className="compact-input"
+          placeholder="Room name (e.g. dp-grinders)"
+          value={roomInput}
+          onChange={(e) => setRoomInput(e.target.value)}
+        />
+
+        <div style={{ display: 'flex', gap: '0.45rem' }}>
+          <input
+            type="text"
+            className="compact-input"
+            placeholder="Person name (optional)"
+            value={personInput}
+            onChange={(e) => setPersonInput(e.target.value)}
+          />
+          <button type="submit" className="connect-btn">
+            Connect
+          </button>
+        </div>
+      </form>
+
+      {/* Connected Rooms Header */}
+      <div className="rooms-list-header">
+        <span>Connected Rooms</span>
+        <span style={{ fontFamily: 'var(--font-code)' }}>{rooms.length}</span>
+      </div>
+
+      {/* Connected Rooms List */}
+      <div className="connected-rooms-list">
         {rooms.map((room) => {
-          const isActive = !activeDMUser && currentRoomId === room.id;
+          const isActive = room.id === activeRoomId;
+          const presence = roomPresenceMap[room.id] || {};
+          const isPeerOnline = Boolean(presence.anyPeerOnline);
           const unread = unreadCounts[room.id] || 0;
+
           return (
-            <div
+            <button
               key={room.id}
-              className={`nav-item ${isActive ? 'active' : ''}`}
+              type="button"
+              className={`room-list-item ${isActive ? 'active' : ''}`}
               onClick={() => {
                 onSelectRoom(room.id);
                 onCloseMobile();
               }}
             >
-              <Hash size={18} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {room.name}
-              </span>
-              {unread > 0 && <span className="badge-unread">{unread}</span>}
-            </div>
+              <div className="room-avatar-badge">
+                <span>{room.initials || room.name.slice(0, 2).toUpperCase()}</span>
+                <span
+                  className="room-status-corner"
+                  style={{
+                    background: isPeerOnline ? '#2dd4bf' : '#64748b'
+                  }}
+                  title={isPeerOnline ? 'Member online' : 'Offline'}
+                />
+              </div>
+
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+                  <span
+                    style={{
+                      fontWeight: 600,
+                      fontSize: '0.84rem',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
+                    }}
+                  >
+                    {room.name}
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: 'var(--font-code)',
+                      fontSize: '0.64rem',
+                      opacity: 0.62,
+                      flexShrink: 0
+                    }}
+                  >
+                    {room.lastTime || room.person || ''}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', marginTop: '0.15rem' }}>
+                  <span
+                    style={{
+                      fontSize: '0.74rem',
+                      opacity: 0.68,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
+                    }}
+                  >
+                    {presence.typingLabel
+                      ? presence.typingLabel
+                      : room.lastPreview || (room.person ? `with ${room.person}` : 'Shared room connected')}
+                  </span>
+                  {unread > 0 && (
+                    <span
+                      style={{
+                        fontSize: '0.65rem',
+                        fontWeight: 700,
+                        padding: '1px 6px',
+                        borderRadius: '9999px',
+                        background: 'linear-gradient(135deg, #2dd4bf, #7c3aed)',
+                        color: '#f8fafc',
+                        flexShrink: 0
+                      }}
+                    >
+                      {unread}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
           );
         })}
-
-        {/* Direct Messages Section */}
-        <div className="sidebar-section" style={{ marginTop: '1.25rem' }}>
-          <span className="sidebar-section-title">DIRECT MESSAGES ({otherUsers.length})</span>
-        </div>
-
-        {otherUsers.length === 0 ? (
-          <div style={{ padding: '0.5rem 1rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            No other users online right now.
-          </div>
-        ) : (
-          otherUsers.map((u) => {
-            const isActive = activeDMUser && activeDMUser.id === u.id;
-            const dmKey = u.id;
-            const unread = unreadCounts[dmKey] || 0;
-            const userAvatar = getSafeAvatarUrl(u.username, u.avatar);
-
-            return (
-              <div
-                key={u.id}
-                className={`nav-item ${isActive ? 'active' : ''}`}
-                onClick={() => {
-                  onSelectDM(u);
-                  onCloseMobile();
-                }}
-              >
-                <div style={{ position: 'relative' }}>
-                  <img
-                    src={userAvatar}
-                    alt={u.username}
-                    onError={(e) => handleAvatarError(e, u.username)}
-                    style={{ width: '24px', height: '24px', borderRadius: '50%', objectFit: 'cover' }}
-                  />
-                  <div
-                    style={{
-                      position: 'absolute',
-                      bottom: '-1px',
-                      right: '-1px',
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      backgroundColor: '#22c55e',
-                      border: '1.5px solid var(--bg-sidebar)'
-                    }}
-                  />
-                </div>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {u.username}
-                </span>
-                {unread > 0 && <span className="badge-unread">{unread}</span>}
-              </div>
-            );
-          })
-        )}
       </div>
 
-      {/* User Profile Footer */}
-      {currentUser && (
-        <div className="sidebar-user-footer">
-          <div className="user-profile-info">
-            <div className="user-avatar-wrapper">
-              <img
-                src={getSafeAvatarUrl(currentUser.username, currentUser.avatar)}
-                alt={currentUser.username}
-                className="avatar-img"
-                onError={(e) => handleAvatarError(e, currentUser.username)}
-              />
-              <div className="status-dot online" />
-            </div>
-            <div className="user-text-details">
-              <span className="user-name-display">{currentUser.username}</span>
-              <span className="user-status-text">Online</span>
-            </div>
-          </div>
-          <button
-            className="icon-btn"
-            style={{ width: '32px', height: '32px', marginRight: '4px' }}
-            onClick={onOpenSettings}
-            title="Chat Settings"
-          >
-            <Settings size={16} />
-          </button>
-          <button
-            className="icon-btn"
-            style={{ width: '32px', height: '32px' }}
-            onClick={onLogout}
-            title="Leave Chat"
-          >
-            <LogOut size={16} />
-          </button>
-        </div>
-      )}
+      {/* Sidebar Footer: Light/Dark Toggle & Settings */}
+      <div className="sidebar-footer">
+        <button
+          type="button"
+          className="sidebar-footer-btn"
+          style={{ flex: 1 }}
+          onClick={onToggleTheme}
+        >
+          <span>{themeMode === 'dark' ? '☾' : '☀'}</span>
+          <span>{themeMode === 'dark' ? 'Dark Blue' : 'Soft Light'}</span>
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-footer-btn"
+          onClick={onOpenSettings}
+        >
+          <span>⚙</span>
+          <span>Settings</span>
+        </button>
+      </div>
     </aside>
   );
 }

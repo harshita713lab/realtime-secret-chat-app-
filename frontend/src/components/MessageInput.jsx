@@ -1,7 +1,16 @@
-import React, { useState, useRef } from 'react';
-import { Send, Paperclip, Smile, X, Image as ImageIcon, FileText, CornerDownRight } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Paperclip, X, Image as ImageIcon, FileText } from 'lucide-react';
 
-const EMOJI_LIST = ['😊', '😂', '🔥', '❤️', '👍', '🎉', '🚀', '💯', '✨', '🙌', '😎', '💡'];
+export const ANIMATED_CHARACTERS = [
+  { emoji: '🦊', label: 'Clever Fox' },
+  { emoji: '🦉', label: 'Night Owl' },
+  { emoji: '🚀', label: 'Launch' },
+  { emoji: '🔮', label: 'Oracle' },
+  { emoji: '⚡', label: 'O(1) Spark' },
+  { emoji: '🐉', label: 'Dragon' },
+  { emoji: '🪐', label: 'Orbit' },
+  { emoji: '🎯', label: 'Bullseye' }
+];
 
 export default function MessageInput({
   replyToMessage,
@@ -13,30 +22,40 @@ export default function MessageInput({
   const [text, setText] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploading, setUploading] = useState(false);
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showCharPicker, setShowCharPicker] = useState(false);
+
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const typingTimeoutRef = useRef(null);
 
+  useEffect(() => {
+    return () => {
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    };
+  }, []);
+
   const handleTextChange = (e) => {
-    setText(e.target.value);
+    const val = e.target.value;
+    setText(val);
 
-    // Dispatch real-time typing events
-    if (onTypingStart) onTypingStart();
-
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    typingTimeoutRef.current = setTimeout(() => {
-      if (onTypingStop) onTypingStop();
-    }, 1500);
+    if (val.trim().length > 0) {
+      onTypingStart?.();
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        onTypingStop?.();
+      }, 1800);
+    } else {
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      onTypingStop?.();
+    }
   };
 
   const handleFileUpload = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
 
     setUploading(true);
     const reader = new FileReader();
-
     reader.onload = () => {
       setSelectedFile({
         name: file.name,
@@ -44,22 +63,15 @@ export default function MessageInput({
         url: reader.result
       });
       setUploading(false);
-      if (textareaRef.current) textareaRef.current.focus();
+      textareaRef.current?.focus();
     };
-
-    reader.onerror = () => {
-      console.error("File reading failed");
-      setUploading(false);
-    };
-
+    reader.onerror = () => setUploading(false);
     reader.readAsDataURL(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleSend = (e) => {
     if (e) e.preventDefault();
-    
-    // Trim only whitespace, preserve single spaces between words
     const cleanText = text.trim();
     if (!cleanText && !selectedFile) return;
 
@@ -67,163 +79,197 @@ export default function MessageInput({
       ? {
           id: replyToMessage.id,
           senderName: replyToMessage.senderName,
-          text: replyToMessage.text,
-          file: replyToMessage.file
+          text: replyToMessage.isCharacter
+            ? `${replyToMessage.character} Animated character`
+            : replyToMessage.text,
+          file: replyToMessage.file || null
         }
       : null;
 
     onSendMessage({
-      text: cleanText, // Use trimmed text
+      text: cleanText,
       file: selectedFile,
       replyTo: replyData
     });
 
     setText('');
     setSelectedFile(null);
-    setShowEmojiPicker(false);
-    if (onCancelReply) onCancelReply();
-    if (onTypingStop) onTypingStop();
-    
-    setTimeout(() => {
-      if (textareaRef.current) textareaRef.current.focus();
-    }, 0);
+    setShowCharPicker(false);
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    onTypingStop?.();
+    onCancelReply?.();
+
+    setTimeout(() => textareaRef.current?.focus(), 0);
+  };
+
+  const handleSendCharacter = (emoji) => {
+    onSendMessage({
+      text: '',
+      isCharacter: true,
+      character: emoji,
+      replyTo: null
+    });
+    setShowCharPicker(false);
+    onTypingStop?.();
   };
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend(e);
+      handleSend();
     }
   };
 
-  const addEmoji = (emoji) => {
-    setText((prev) => prev + emoji);
-    setShowEmojiPicker(false);
-    
-    // Immediately return focus to textarea so pressing Enter right after sends the message!
-    setTimeout(() => {
-      if (textareaRef.current) {
-        textareaRef.current.focus();
-      }
-    }, 0);
-  };
-
   return (
-    <div className="message-input-container">
-      {/* Quoted Reply Banner */}
+    <>
+      {/* Reply Preview Bar */}
       {replyToMessage && (
-        <div className="reply-preview-banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--accent-primary)', fontWeight: 700 }}>
-            <CornerDownRight size={16} />
-            <span>Replying to {replyToMessage.senderName}</span>
+        <div className="reply-preview-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+            <span
+              style={{
+                width: '3px',
+                height: '26px',
+                borderRadius: '9999px',
+                background: 'linear-gradient(180deg, #5eead4, #8b5cf6)',
+                flexShrink: 0
+              }}
+            />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, color: '#5eead4', fontSize: '0.75rem' }}>
+                Replying to {replyToMessage.senderName}
+              </div>
+              <div
+                style={{
+                  opacity: 0.78,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: '42vw'
+                }}
+              >
+                {replyToMessage.isCharacter
+                  ? `${replyToMessage.character} Animated character`
+                  : replyToMessage.text || (replyToMessage.file ? 'Attachment' : 'Message')}
+              </div>
+            </div>
           </div>
-          <span className="reply-preview-snippet">
-            {replyToMessage.text || (replyToMessage.file ? '📷 Attachment' : 'Message')}
-          </span>
           <button
             type="button"
             onClick={onCancelReply}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'inherit',
+              opacity: 0.72,
+              cursor: 'pointer',
+              padding: '4px'
+            }}
           >
-            <X size={16} />
+            <X size={15} />
           </button>
         </div>
       )}
 
-      {/* File Attachment Preview Strip */}
+      {/* Selected File Strip */}
       {selectedFile && (
-        <div className="file-preview-strip">
-          {selectedFile.type === 'image' ? <ImageIcon size={18} /> : <FileText size={18} />}
-          <span style={{ fontWeight: 600, flex: 1 }}>{selectedFile.name}</span>
+        <div className="reply-preview-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+            {selectedFile.type === 'image' ? <ImageIcon size={15} /> : <FileText size={15} />}
+            <span style={{ fontWeight: 600, fontSize: '0.78rem' }}>{selectedFile.name}</span>
+          </div>
           <button
             type="button"
             onClick={() => setSelectedFile(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
           >
-            <X size={16} />
+            <X size={15} />
           </button>
         </div>
       )}
 
-      {/* Emoji Picker Popover */}
-      {showEmojiPicker && (
-        <div className="emoji-picker-popover">
-          {EMOJI_LIST.map((emoji) => (
+      {/* Animated Character Picker Popover */}
+      {showCharPicker && (
+        <div className="character-picker-popover">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.75 }}>
+              Animated Characters
+            </span>
             <button
-              key={emoji}
               type="button"
-              className="emoji-btn"
-              onClick={() => addEmoji(emoji)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  addEmoji(emoji);
-                }
-              }}
+              onClick={() => setShowCharPicker(false)}
+              style={{ background: 'none', border: 'none', color: 'inherit', opacity: 0.65, cursor: 'pointer' }}
             >
-              {emoji}
+              ✕
             </button>
-          ))}
+          </div>
+          <div className="character-grid">
+            {ANIMATED_CHARACTERS.map((item) => (
+              <button
+                key={item.emoji}
+                type="button"
+                className="character-card-btn"
+                onClick={() => handleSendCharacter(item.emoji)}
+              >
+                <span style={{ fontSize: '1.75rem' }}>{item.emoji}</span>
+                <span style={{ fontSize: '0.62rem', opacity: 0.72, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+                  {item.label}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      <form onSubmit={handleSend} className="input-box-wrapper">
-        {/* Attachment Upload Button */}
-        <input
-          type="file"
-          ref={fileInputRef}
-          onChange={handleFileUpload}
-          style={{ display: 'none' }}
-        />
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ width: '32px', height: '32px', border: 'none', background: 'none' }}
-          onClick={() => fileInputRef.current?.click()}
-          title="Attach file or image"
-          disabled={uploading}
-        >
-          <Paperclip size={18} />
-        </button>
+      {/* Fixed Bottom Composer */}
+      <footer className="composer-footer">
+        <form onSubmit={handleSend} className="composer-form">
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            style={{ display: 'none' }}
+          />
 
-        {/* Emoji Button */}
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ width: '32px', height: '32px', border: 'none', background: 'none' }}
-          onClick={() => {
-            setShowEmojiPicker(!showEmojiPicker);
-            if (!showEmojiPicker && textareaRef.current) {
-              textareaRef.current.focus();
-            }
-          }}
-          title="Insert Emoji"
-        >
-          <Smile size={18} />
-        </button>
+          <button
+            type="button"
+            className="composer-tool-btn"
+            onClick={() => setShowCharPicker((prev) => !prev)}
+            title="Send Animated Character"
+          >
+            ✨
+          </button>
 
-        {/* Text Input */}
-        <textarea
-          ref={textareaRef}
-          className="chat-input-textarea"
-          placeholder={uploading ? 'Uploading attachment...' : 'Type a message... (Press Enter to send)'}
-          rows={1}
-          value={text}
-          onChange={handleTextChange}
-          onKeyDown={handleKeyDown}
-          disabled={uploading}
-        />
+          <button
+            type="button"
+            className="composer-tool-btn"
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach file or image"
+            disabled={uploading}
+          >
+            <Paperclip size={16} />
+          </button>
 
-        {/* Send Button */}
-        <button
-          type="submit"
-          className="btn-send"
-          disabled={(!text.trim() && !selectedFile) || uploading}
-          title="Send Message"
-        >
-          <Send size={18} />
-        </button>
-      </form>
-    </div>
+          <textarea
+            ref={textareaRef}
+            className="composer-textarea"
+            rows={1}
+            placeholder={uploading ? 'Loading attachment...' : 'Write a note or message...'}
+            value={text}
+            onChange={handleTextChange}
+            onKeyDown={handleKeyDown}
+            disabled={uploading}
+          />
+
+          <button
+            type="submit"
+            className="composer-send-btn"
+            disabled={(!text.trim() && !selectedFile) || uploading}
+          >
+            Send
+          </button>
+        </form>
+      </footer>
+    </>
   );
 }

@@ -1,232 +1,179 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Hash, Volume2, VolumeX, Moon, Sun, Users, Settings, Trash2, Search, X, MoreVertical } from 'lucide-react';
-import { handleAvatarError, getSafeAvatarUrl } from '../utils/avatar';
+import { Search, Volume2, VolumeX, Users, X } from 'lucide-react';
+import { formatLastSeen } from '../utils/security';
 
 export default function ChatHeader({
   activeRoom,
-  activeDMUser,
+  onlinePeers = [],
+  offlinePeers = [],
+  typingUsers = [],
   searchQuery,
   onSearchChange,
   soundEnabled,
   onToggleSound,
-  darkMode,
-  onToggleTheme,
-  showOnlinePanel,
-  onToggleOnlinePanel,
-  onBackToRooms,
+  showMembersPanel,
+  onToggleMembersPanel,
+  onOpenMobileSidebar,
+  onQuickReturn,
   onOpenSettings,
-  onClearAllMessages
+  customBgStyle
 }) {
-  const [showMobileSearch, setShowMobileSearch] = useState(false);
-  const [show3DotsMenu, setShow3DotsMenu] = useState(false);
+  const [showSearchBar, setShowSearchBar] = useState(false);
+
+  const anyPeerOnline = onlinePeers.length > 0;
+  const mostRecentOffline = offlinePeers
+    .slice()
+    .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))[0];
+
+  const renderPresenceStatus = () => {
+    if (typingUsers.length > 0) {
+      return (
+        <span className="header-typing-text">
+          <span>
+            {typingUsers.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ')}{' '}
+            {typingUsers.length === 1 ? 'is' : 'are'} typing...
+          </span>
+        </span>
+      );
+    }
+
+    if (anyPeerOnline) {
+      const names = onlinePeers
+        .map((p) => (p.username?.startsWith('@') ? p.username : `@${p.username}`))
+        .join(', ');
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', opacity: 0.85 }}>
+          <span className="presence-dot online" style={{ width: '7px', height: '7px' }} />
+          <span>Online · {names}</span>
+        </span>
+      );
+    }
+
+    if (mostRecentOffline?.lastSeen) {
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', opacity: 0.7 }}>
+          <span className="presence-dot offline" style={{ width: '7px', height: '7px' }} />
+          <span>Offline · {formatLastSeen(mostRecentOffline.lastSeen)}</span>
+        </span>
+      );
+    }
+
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', opacity: 0.7 }}>
+        <span className="presence-dot offline" style={{ width: '7px', height: '7px' }} />
+        <span>Offline · Waiting for peer to join room</span>
+      </span>
+    );
+  };
 
   return (
     <>
-      <header className="chat-header">
-        <div className="chat-header-info">
-          {/* Back Arrow for WhatsApp Mobile Navigation */}
-          {onBackToRooms && (
-            <button
-              className="mobile-back-btn"
-              onClick={onBackToRooms}
-              title="Back to Room List"
-            >
-              <ArrowLeft size={22} />
-            </button>
-          )}
+      <header
+        className="workspace-chat-header"
+        style={customBgStyle ? { background: customBgStyle } : undefined}
+      >
+        <div className="header-left">
+          <button
+            type="button"
+            className="mobile-menu-btn"
+            onClick={onOpenMobileSidebar}
+            title="Open Rooms"
+          >
+            ☰
+          </button>
 
-          <div className="channel-title-wrapper">
-            {activeDMUser ? (
-              <>
-                <div className="channel-title">
-                  <img
-                    src={getSafeAvatarUrl(activeDMUser.username, activeDMUser.avatar)}
-                    alt={activeDMUser.username}
-                    onError={(e) => handleAvatarError(e, activeDMUser.username)}
-                    style={{ width: '24px', height: '24px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                  />
-                  <span>{activeDMUser.username}</span>
-                </div>
-                <span className="channel-desc">Direct Message • Realtime Private Chat</span>
-              </>
-            ) : activeRoom ? (
-              <>
-                <div className="channel-title">
-                  <Hash size={20} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
-                  <span>{activeRoom.name}</span>
-                </div>
-                <span className="channel-desc">{activeRoom.description}</span>
-              </>
-            ) : (
-              <div className="channel-title">Select a room</div>
-            )}
+          <div className="header-room-avatar">
+            <span>{activeRoom?.initials || activeRoom?.name?.slice(0, 2).toUpperCase() || 'RM'}</span>
+            <span
+              className="room-status-corner"
+              style={{
+                background: anyPeerOnline ? '#2dd4bf' : '#64748b',
+                borderColor: 'var(--chat-sidebar-bg)'
+              }}
+            />
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            <div className="header-title-row">
+              <h2 className="header-room-title">{activeRoom?.name || 'Select a room'}</h2>
+              {activeRoom?.person && (
+                <span className="header-person-pill">with {activeRoom.person}</span>
+              )}
+            </div>
+            <p className="header-presence-line">{renderPresenceStatus()}</p>
           </div>
         </div>
 
         <div className="header-actions">
-          {/* Desktop Full Actions Bar */}
-          <div className="desktop-actions-bar" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <input
-              type="text"
-              className="search-input-header"
-              placeholder="Search messages..."
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
+          <button
+            type="button"
+            className={`header-icon-btn ${showSearchBar ? 'active' : ''}`}
+            onClick={() => setShowSearchBar((prev) => !prev)}
+            title="Search Messages"
+          >
+            <Search size={15} />
+          </button>
 
-            <button
-              className="icon-btn"
-              onClick={onClearAllMessages}
-              title="Clear All Messages in Room"
-              style={{ color: '#f87171' }}
-            >
-              <Trash2 size={18} />
-            </button>
+          <button
+            type="button"
+            className={`header-icon-btn ${soundEnabled ? 'active' : ''}`}
+            onClick={onToggleSound}
+            title={soundEnabled ? 'Sound On' : 'Muted'}
+          >
+            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
 
-            <button
-              className="icon-btn"
-              onClick={onOpenSettings}
-              title="Chat Settings & Themes"
-            >
-              <Settings size={18} />
-            </button>
+          <button
+            type="button"
+            className={`header-icon-btn ${showMembersPanel ? 'active' : ''}`}
+            onClick={onToggleMembersPanel}
+            title="Online & Room Members"
+          >
+            <Users size={15} />
+          </button>
 
-            <button
-              className={`icon-btn ${soundEnabled ? 'active' : ''}`}
-              onClick={onToggleSound}
-              title={soundEnabled ? 'Sound Notifications On' : 'Muted'}
-            >
-              {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-            </button>
+          <button
+            type="button"
+            className="pill-action-btn hide-on-mobile"
+            onClick={onQuickReturn}
+            title="Return to DSA Notes (Esc)"
+          >
+            Notes (Esc)
+          </button>
 
-            <button
-              className="icon-btn"
-              onClick={onToggleTheme}
-              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              {darkMode ? <Sun size={18} /> : <Moon size={18} />}
-            </button>
-
-            <button
-              className={`icon-btn ${showOnlinePanel ? 'active' : ''}`}
-              onClick={onToggleOnlinePanel}
-              title="Toggle Member Sidebar"
-            >
-              <Users size={18} />
-            </button>
-          </div>
-
-          {/* Mobile 3-Dots Dropdown Menu Container */}
-          <div className="three-dots-container">
-            <button
-              className={`icon-btn mobile-3dots-btn ${show3DotsMenu ? 'active' : ''}`}
-              onClick={() => setShow3DotsMenu(!show3DotsMenu)}
-              title="More Features & Settings"
-            >
-              <MoreVertical size={20} />
-            </button>
-
-            {/* 3-Dots Popover Menu */}
-            {show3DotsMenu && (
-              <div className="three-dots-popover">
-                <button
-                  type="button"
-                  className="three-dots-item"
-                  onClick={() => {
-                    setShowMobileSearch(!showMobileSearch);
-                    setShow3DotsMenu(false);
-                  }}
-                >
-                  <Search size={18} style={{ color: 'var(--accent-primary)' }} />
-                  <span>Search Messages</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="three-dots-item"
-                  onClick={() => {
-                    onOpenSettings();
-                    setShow3DotsMenu(false);
-                  }}
-                >
-                  <Settings size={18} style={{ color: 'var(--accent-primary)' }} />
-                  <span>Settings & Themes</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="three-dots-item"
-                  onClick={() => {
-                    onToggleSound();
-                    setShow3DotsMenu(false);
-                  }}
-                >
-                  {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-                  <span>{soundEnabled ? 'Sound: On' : 'Sound: Muted'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="three-dots-item"
-                  onClick={() => {
-                    onToggleTheme();
-                    setShow3DotsMenu(false);
-                  }}
-                >
-                  {darkMode ? <Sun size={18} /> : <Moon size={18} />}
-                  <span>{darkMode ? 'Light Theme' : 'Dark Theme'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="three-dots-item"
-                  onClick={() => {
-                    onToggleOnlinePanel();
-                    setShow3DotsMenu(false);
-                  }}
-                >
-                  <Users size={18} style={{ color: 'var(--accent-primary)' }} />
-                  <span>Room Members</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="three-dots-item"
-                  onClick={() => {
-                    onClearAllMessages();
-                    setShow3DotsMenu(false);
-                  }}
-                  style={{ color: '#ef4444' }}
-                >
-                  <Trash2 size={18} />
-                  <span>Clear All Messages</span>
-                </button>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            className="header-icon-btn"
+            onClick={onOpenSettings}
+            title="Workspace Settings"
+          >
+            ⚙
+          </button>
         </div>
       </header>
 
-      {/* Mobile Sub-Header Search Row */}
-      {showMobileSearch && (
-        <div className="mobile-search-bar">
-          <Search size={16} style={{ color: 'var(--text-muted)' }} />
+      {showSearchBar && (
+        <div className="header-search-bar">
+          <Search size={15} style={{ opacity: 0.65 }} />
           <input
             type="text"
-            className="mobile-search-input"
-            placeholder="Search messages in conversation..."
+            className="compact-input"
+            placeholder="Search messages in this room..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             autoFocus
           />
           <button
+            type="button"
+            className="header-icon-btn"
+            style={{ width: '30px', height: '30px' }}
             onClick={() => {
-              setShowMobileSearch(false);
               onSearchChange('');
+              setShowSearchBar(false);
             }}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', padding: '4px' }}
+            title="Close Search"
           >
-            <X size={18} />
+            <X size={14} />
           </button>
         </div>
       )}

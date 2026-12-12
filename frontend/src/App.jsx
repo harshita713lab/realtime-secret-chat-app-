@@ -1,219 +1,673 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import DsaNotesCover from './components/DsaNotesCover';
-import AuthModal from './components/AuthModal';
-import RoomSelectModal from './components/RoomSelectModal';
+import StealthGateModal from './components/StealthGateModal';
 import Sidebar from './components/Sidebar';
 import ChatArea from './components/ChatArea';
 import OnlineUsers from './components/OnlineUsers';
-import CreateRoomModal from './components/CreateRoomModal';
+import SettingsDrawer from './components/SettingsDrawer';
 import ImagePreviewModal from './components/ImagePreviewModal';
-import SettingsModal from './components/SettingsModal';
 import { playNotificationSound } from './utils/sound';
-import { getSafeAvatarUrl } from './utils/avatar';
 import {
   auth,
   rtdb,
   onAuthStateChanged,
-  signOut,
   ref,
   onValue,
   set,
+  update,
   remove,
   onDisconnect
 } from './firebase';
+import {
+  getExactRoomKey,
+  encryptPayload,
+  decryptPayload,
+  sanitizeText,
+  sanitizeRoomName,
+  formatDateHeader,
+  formatTimeShort
+} from './utils/security';
 
-// Exact Room Key Generator (Strict Case & Space Matching via Base64)
-const getExactRoomKey = (roomId) => {
-  try {
-    return 'room_' + btoa(encodeURIComponent(roomId)).replace(/=/g, '');
-  } catch (e) {
-    return 'room_' + roomId;
+const DEFAULT_ROOMS = [
+  {
+    id: 'dp-grinders',
+    name: 'dp-grinders',
+    person: '@aanya',
+    initials: 'DP',
+    lastPreview: 'Clean. Let’s review Dijkstra + binary lifting before tonight’s mock.',
+    lastTime: '10:42'
+  },
+  {
+    id: 'graph-theory',
+    name: 'graph-theory',
+    person: '@kabir',
+    initials: 'GT',
+    lastPreview: 'Tarjan’s bridge-finding algorithm uses discovery time and low-link values.',
+    lastTime: '09:15'
+  },
+  {
+    id: 'private-scratchpad',
+    name: 'private-scratchpad',
+    person: 'Self',
+    initials: 'PS',
+    lastPreview: 'Press Esc anytime to snap back to the DSA Monograph front page.',
+    lastTime: '08:00'
   }
+];
+
+const SEEDED_MESSAGES = {
+  'dp-grinders': [
+    {
+      id: 'seed-m1',
+      createdAt: Date.now() - 86400000,
+      dateLabel: 'Yesterday',
+      direction: 'udr',
+      senderId: 'peer_aanya',
+      senderName: '@aanya',
+      text: 'Did you optimize the 0/1 Knapsack memory down to a single 1D array yet?',
+      time: '21:14',
+      reactions: { '🧠': ['you'] }
+    },
+    {
+      id: 'seed-m2',
+      createdAt: Date.now() - 86200000,
+      dateLabel: 'Yesterday',
+      direction: 'idr',
+      senderId: 'self',
+      senderName: 'You',
+      text: 'Yes! Iterating capacity backwards from W down to weight[i] keeps previous row states intact in O(W) space.',
+      time: '21:17',
+      reactions: { '🔥': ['@aanya'] }
+    },
+    {
+      id: 'seed-m3',
+      createdAt: Date.now() - 3600000,
+      dateLabel: 'Today',
+      direction: 'udr',
+      senderId: 'peer_aanya',
+      senderName: '@aanya',
+      text: 'Clean. Let’s review Dijkstra + binary lifting before tonight’s mock.',
+      time: '10:42',
+      reactions: {}
+    }
+  ],
+  'graph-theory': [
+    {
+      id: 'seed-g1',
+      createdAt: Date.now() - 7200000,
+      dateLabel: 'Today',
+      direction: 'udr',
+      senderId: 'peer_kabir',
+      senderName: '@kabir',
+      text: 'Tarjan’s bridge-finding algorithm uses discovery time and low-link values in one DFS pass.',
+      time: '09:15',
+      reactions: { '✅': ['you'] }
+    }
+  ],
+  'private-scratchpad': [
+    {
+      id: 'seed-s1',
+      createdAt: Date.now() - 10800000,
+      dateLabel: 'Today',
+      direction: 'idr',
+      senderId: 'self',
+      senderName: 'You',
+      text: 'Remember: Press Esc anytime to snap back to the DSA Monograph front page.',
+      time: '08:00',
+      reactions: {}
+    }
+  ]
 };
 
+const APPEARANCE_STORAGE_KEY = 'codex_workspace_appearance_v1';
+const ROOMS_STORAGE_KEY = 'codex_connected_rooms_v1';
+const IDLE_LOCK_MS = 10 * 60 * 1000;
+
 export default function App() {
-  const [user, setUser] = useState(null);
-  const [currentRoomId, setCurrentRoomId] = useState(null);
-  const [userNickname, setUserNickname] = useState('');
-  
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [showRoomModal, setShowRoomModal] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
-
-  // Customization Settings State
-  const [customTheme, setCustomTheme] = useState(() => {
-    const saved = localStorage.getItem('chat_custom_theme');
-    return saved ? JSON.parse(saved) : { colorPair: 'blue-green', pattern: 'romantic-dusk', customBgImage: '', bgDimming: 30, bgFit: 'cover', bgPosition: 'center' };
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || '{}');
+      return saved.themeMode === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
   });
 
-  const [customAvatar, setCustomAvatar] = useState(() => {
-    return localStorage.getItem('chat_custom_avatar') || null;
+  const [sectionColors, setSectionColors] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || '{}');
+      return (
+        saved.sectionColors || {
+          light: { sidebar: '', header: '', panel: '' },
+          dark: { sidebar: '', header: '', panel: '' }
+        }
+      );
+    } catch {
+      return {
+        light: { sidebar: '', header: '', panel: '' },
+        dark: { sidebar: '', header: '', panel: '' }
+      };
+    }
   });
 
-  const [messages, setMessages] = useState([]);
-  const [rooms, setRooms] = useState([]);
-  const [activeDMUser, setActiveDMUser] = useState(null);
-  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [particleMode, setParticleMode] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || '{}');
+      return saved.particleMode || 'stars';
+    } catch {
+      return 'stars';
+    }
+  });
+
+  const [bgImageUrl, setBgImageUrl] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || '{}');
+      return saved.bgImageUrl || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [bgDullness, setBgDullness] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || '{}');
+      return typeof saved.bgDullness === 'number' ? saved.bgDullness : 25;
+    } catch {
+      return 25;
+    }
+  });
+
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [identity, setIdentity] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('codex_stealth_identity') || 'null');
+    } catch {
+      return null;
+    }
+  });
+
+  // View state: stays on stealth DSA notes until PIN-verified
+  const [isGateOpen, setIsGateOpen] = useState(false);
+  const [isWorkspaceUnlocked, setIsWorkspaceUnlocked] = useState(false);
+
+  const [rooms, setRooms] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ROOMS_STORAGE_KEY) || 'null');
+      return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_ROOMS;
+    } catch {
+      return DEFAULT_ROOMS;
+    }
+  });
+  const [activeRoomId, setActiveRoomId] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ROOMS_STORAGE_KEY) || 'null');
+      return Array.isArray(saved) && saved.length > 0 ? saved[0].id : DEFAULT_ROOMS[0].id;
+    } catch {
+      return DEFAULT_ROOMS[0].id;
+    }
+  });
+
+  // Per-room message cache (populated by RTDB + local fallback)
+  const [messagesByRoom, setMessagesByRoom] = useState(SEEDED_MESSAGES);
+  const [roomMembers, setRoomMembers] = useState([]);
   const [typingUsers, setTypingUsers] = useState([]);
+  const [roomPresenceMap, setRoomPresenceMap] = useState({});
   const [unreadCounts, setUnreadCounts] = useState({});
 
   const [searchQuery, setSearchQuery] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [darkMode, setDarkMode] = useState(true);
-  const [showOnlinePanel, setShowOnlinePanel] = useState(true);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [mobileView, setMobileView] = useState('rooms'); // WhatsApp mobile navigation ('rooms' | 'chat')
-  const [showCreateRoomModal, setShowCreateRoomModal] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showMembersPanel, setShowMembersPanel] = useState(false);
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState(null);
+  const [toastMsg, setToastMsg] = useState('');
 
-  // Optimized Auth Listener
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (authUser) => {
-      if (authUser) {
-        setUser(authUser);
-        setShowAuthModal(false);
-      } else {
-        setUser(null);
-        setCurrentRoomId(null);
-      }
-    });
+  const toastTimerRef = useRef(null);
+  const idleTimerRef = useRef(null);
+  const memberRefPath = useRef(null);
+  const typingRefPath = useRef(null);
 
-    return () => unsubscribe();
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2200);
   }, []);
 
-  // Real-Time Firebase RTDB Sync (Messages & Room Presence)
+  // Sync HTML data-theme (Light & Dark only) + persist appearance settings
   useEffect(() => {
-    if (!currentRoomId || !userNickname) return;
+    document.documentElement.setAttribute('data-theme', themeMode);
+    try {
+      localStorage.setItem(
+        APPEARANCE_STORAGE_KEY,
+        JSON.stringify({
+          themeMode,
+          sectionColors,
+          particleMode,
+          bgImageUrl,
+          bgDullness
+        })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [themeMode, sectionColors, particleMode, bgImageUrl, bgDullness]);
 
-    const exactRoomKey = getExactRoomKey(currentRoomId);
-    const safeUserKey = (user?.uid || userNickname).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const avatarUrl = customAvatar || getSafeAvatarUrl(userNickname, user?.photoURL);
+  // Persist connected rooms list
+  useEffect(() => {
+    try {
+      localStorage.setItem(ROOMS_STORAGE_KEY, JSON.stringify(rooms));
+    } catch {
+      // ignore
+    }
+  }, [rooms]);
 
-    // 1. Presence Sync
+  // Firebase Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (authUser) => {
+      setFirebaseUser(authUser || null);
+    });
+    return () => unsub();
+  }, []);
+
+  // Quick Escape / Lock Workspace (Notes (Esc) or Escape key or Idle timeout)
+  const handleQuickReturnAndLock = useCallback(async () => {
+    // Mark user offline with lastSeen and clear typing indicator before hiding workspace
+    if (typingRefPath.current) {
+      try {
+        await remove(typingRefPath.current);
+      } catch {
+        // ignore
+      }
+    }
+    if (memberRefPath.current && identity) {
+      try {
+        await update(memberRefPath.current, {
+          status: 'offline',
+          lastSeen: Date.now()
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    setIsGateOpen(false);
+    setShowSettingsDrawer(false);
+    setShowMembersPanel(false);
+    setMobileSidebarOpen(false);
+    setIsWorkspaceUnlocked(false);
+    setTypingUsers([]);
+  }, [identity]);
+
+  // Global Escape key handler
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && (isWorkspaceUnlocked || isGateOpen)) {
+        e.preventDefault();
+        handleQuickReturnAndLock();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isWorkspaceUnlocked, isGateOpen, handleQuickReturnAndLock]);
+
+  // Idle timeout lock when inside workspace
+  useEffect(() => {
+    if (!isWorkspaceUnlocked) return;
+    const resetIdle = () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = setTimeout(() => {
+        handleQuickReturnAndLock();
+      }, IDLE_LOCK_MS);
+    };
+
+    const events = ['mousemove', 'keydown', 'pointerdown'];
+    events.forEach((ev) => window.addEventListener(ev, resetIdle));
+    resetIdle();
+
+    return () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      events.forEach((ev) => window.removeEventListener(ev, resetIdle));
+    };
+  }, [isWorkspaceUnlocked, handleQuickReturnAndLock]);
+
+  const activeRoom = rooms.find((r) => r.id === activeRoomId) || rooms[0];
+
+  // Real-time Firebase RTDB Sync: Presence (Online/Offline + Last Seen), Typing Indicator & Encrypted Messages
+  useEffect(() => {
+    if (!isWorkspaceUnlocked || !activeRoom || !identity?.username) return;
+
+    const exactRoomKey = getExactRoomKey(activeRoom.name);
+    const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+
     const memberRef = ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`);
     const allMembersRef = ref(rtdb, `secret_rooms/${exactRoomKey}/members`);
+    const typingRef = ref(rtdb, `secret_rooms/${exactRoomKey}/typing/${safeUserKey}`);
+    const allTypingRef = ref(rtdb, `secret_rooms/${exactRoomKey}/typing`);
+    const messagesRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages`);
 
+    memberRefPath.current = memberRef;
+    typingRefPath.current = typingRef;
+
+    // 1. Set Online Presence + OnDisconnect Offline with Last Seen
     set(memberRef, {
       id: safeUserKey,
-      username: userNickname,
-      avatar: avatarUrl,
-      joinedAt: Date.now()
-    }).catch(err => console.warn('Presence set warning:', err));
+      uid: identity.uid,
+      username: identity.username,
+      status: 'online',
+      lastSeen: Date.now()
+    }).catch(() => {});
 
     try {
-      onDisconnect(memberRef).remove();
-    } catch (e) {}
+      onDisconnect(memberRef).update({
+        status: 'offline',
+        lastSeen: Date.now()
+      });
+      onDisconnect(typingRef).remove();
+    } catch {
+      // ignore
+    }
 
-    const unsubscribeMembers = onValue(allMembersRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.val();
-        const memberList = Object.keys(data).map((key) => ({
-          id: key,
-          username: data[key].username,
-          avatar: data[key].avatar || getSafeAvatarUrl(data[key].username)
-        }));
-        setOnlineUsers(memberList);
-      } else {
-        setOnlineUsers([
+    // 2. Listen to Room Members (Online & Offline + Last Seen)
+    const unsubMembers = onValue(allMembersRef, (snapshot) => {
+      if (!snapshot.exists()) {
+        setRoomMembers([
           {
             id: safeUserKey,
-            username: userNickname,
-            avatar: avatarUrl
+            username: identity.username,
+            status: 'online',
+            lastSeen: Date.now()
           }
         ]);
+        return;
       }
+
+      const data = snapshot.val();
+      const list = Object.keys(data).map((k) => ({
+        id: k,
+        username: data[k].username || k,
+        status: data[k].status || 'online',
+        lastSeen: data[k].lastSeen || Date.now()
+      }));
+      setRoomMembers(list);
+
+      const peersOnline = list.some(
+        (m) => m.id !== safeUserKey && m.status === 'online'
+      );
+      setRoomPresenceMap((prev) => ({
+        ...prev,
+        [activeRoom.id]: {
+          ...prev[activeRoom.id],
+          anyPeerOnline: peersOnline
+        }
+      }));
     });
 
-    // 2. Message Feed Real-Time Listener
-    const rtdbMessagesRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages`);
-
-    const unsubscribeRtdb = onValue(rtdbMessagesRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.val();
-        const fetchedList = Object.keys(data).map((key) => ({
-          id: key,
-          ...data[key]
+    // 3. Listen to Live Typing Indicators
+    const unsubTyping = onValue(allTypingRef, (snapshot) => {
+      if (!snapshot.exists()) {
+        setTypingUsers([]);
+        setRoomPresenceMap((prev) => ({
+          ...prev,
+          [activeRoom.id]: {
+            ...prev[activeRoom.id],
+            typingLabel: ''
+          }
         }));
-        setMessages(fetchedList);
-      } else {
-        setMessages([]);
+        return;
+      }
+
+      const data = snapshot.val();
+      const now = Date.now();
+      const activeTypers = Object.keys(data)
+        .filter((k) => {
+          if (k === safeUserKey) return false;
+          const entry = data[k];
+          return entry?.isTyping && now - (entry.updatedAt || 0) < 5000;
+        })
+        .map((k) => data[k].username);
+
+      setTypingUsers(activeTypers);
+      setRoomPresenceMap((prev) => ({
+        ...prev,
+        [activeRoom.id]: {
+          ...prev[activeRoom.id],
+          typingLabel:
+            activeTypers.length > 0
+              ? `${activeTypers.map((u) => `@${u}`).join(', ')} is typing...`
+              : ''
+        }
+      }));
+    });
+
+    // 4. Listen & Decrypt Room Messages
+    let cancelled = false;
+    const unsubMessages = onValue(messagesRef, async (snapshot) => {
+      if (!snapshot.exists()) return;
+      const data = snapshot.val();
+      const keys = Object.keys(data);
+
+      const decryptedList = await Promise.all(
+        keys.map(async (k) => {
+          const item = data[k];
+          if (item?.encrypted) {
+            const plain = await decryptPayload(item.encrypted, exactRoomKey);
+            if (!plain) return null;
+            return {
+              id: k,
+              ...plain,
+              reactions: item.reactions || plain.reactions || {}
+            };
+          }
+          return {
+            id: k,
+            ...item
+          };
+        })
+      );
+
+      if (cancelled) return;
+      const cleanList = decryptedList
+        .filter(Boolean)
+        .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+      setMessagesByRoom((prev) => ({
+        ...prev,
+        [activeRoom.id]: cleanList
+      }));
+
+      const last = cleanList[cleanList.length - 1];
+      if (last) {
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.id === activeRoom.id
+              ? {
+                  ...r,
+                  lastPreview: last.isCharacter
+                    ? `${last.character} Animated character`
+                    : last.text || (last.file ? 'Attachment' : ''),
+                  lastTime: last.time || r.lastTime
+                }
+              : r
+          )
+        );
       }
     });
 
     return () => {
-      unsubscribeMembers();
-      unsubscribeRtdb();
-      try { remove(memberRef); } catch (e) {}
-    };
-  }, [currentRoomId, userNickname, user, customAvatar]);
-
-  // Handle Joining Room
-  const handleJoinSecretRoom = ({ roomId, nickname }) => {
-    const cleanRoom = roomId.trim();
-    const cleanNick = nickname.trim();
-    if (!cleanRoom || !cleanNick) return;
-
-    setShowRoomModal(false);
-    setShowCreateRoomModal(false);
-
-    setUserNickname(cleanNick);
-    setCurrentRoomId(cleanRoom);
-    setMobileView('chat');
-
-    setRooms((prev) => {
-      if (!prev.some((r) => r.id === cleanRoom)) {
-        return [...prev, { id: cleanRoom, name: cleanRoom, description: 'Secret Room' }];
+      cancelled = true;
+      unsubMembers();
+      unsubTyping();
+      unsubMessages();
+      try {
+        remove(typingRef);
+        update(memberRef, { status: 'offline', lastSeen: Date.now() });
+      } catch {
+        // ignore
       }
-      return prev;
+    };
+  }, [isWorkspaceUnlocked, activeRoom?.id, activeRoom?.name, identity]);
+
+  // Toggle Light/Dark Mode (2 modes only)
+  const handleToggleTheme = () => {
+    setThemeMode((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      if (next === 'light' && particleMode === 'stars') setParticleMode('bubbles');
+      if (next === 'dark' && particleMode === 'bubbles') setParticleMode('stars');
+      return next;
     });
   };
 
-  // Handle Sending Real-Time Message
-  const handleSendMessage = async ({ text, file, replyTo }) => {
-    if (!currentRoomId || (!text.trim() && !file)) return;
+  const handleSetThemeMode = (mode) => {
+    const next = mode === 'light' ? 'light' : 'dark';
+    setThemeMode(next);
+    if (next === 'light' && particleMode === 'stars') setParticleMode('bubbles');
+    if (next === 'dark' && particleMode === 'bubbles') setParticleMode('stars');
+  };
 
-    const senderAvatar = customAvatar || getSafeAvatarUrl(userNickname, user?.photoURL);
-    const timestampStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const msgId = `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const handleSetSectionColor = (section, val) => {
+    setSectionColors((prev) => ({
+      ...prev,
+      [themeMode]: {
+        ...prev[themeMode],
+        [section]: val
+      }
+    }));
+  };
 
-    const messagePayload = {
+  const handleResetSectionColors = () => {
+    setSectionColors((prev) => ({
+      ...prev,
+      [themeMode]: { sidebar: '', header: '', panel: '' }
+    }));
+    showToast('Section colors reset');
+  };
+
+  // Connect or create a shared room by exact roomName + optional personName
+  const handleConnectRoom = ({ roomName, personName }) => {
+    const cleanName = sanitizeRoomName(roomName);
+    if (!cleanName) return;
+
+    const existing = rooms.find((r) => r.name === cleanName);
+    if (existing) {
+      if (personName) {
+        setRooms((prev) =>
+          prev.map((r) => (r.id === existing.id ? { ...r, person: personName } : r))
+        );
+      }
+      setActiveRoomId(existing.id);
+      showToast(`Joined room #${cleanName}`);
+      return;
+    }
+
+    const newRoom = {
+      id: getExactRoomKey(cleanName),
+      name: cleanName,
+      person: personName || '',
+      initials: cleanName.slice(0, 2).toUpperCase(),
+      lastPreview: personName ? `Connected with ${personName}` : 'Shared room connected',
+      lastTime: formatTimeShort()
+    };
+
+    setRooms((prev) => [newRoom, ...prev]);
+    setMessagesByRoom((prev) => ({
+      ...prev,
+      [newRoom.id]: prev[newRoom.id] || []
+    }));
+    setActiveRoomId(newRoom.id);
+    showToast(`Connected to #${cleanName}`);
+  };
+
+  // Typing Handlers (1800ms debounce handled in MessageInput)
+  const handleTypingStart = useCallback(() => {
+    if (!typingRefPath.current || !identity?.username) return;
+    set(typingRefPath.current, {
+      username: identity.username,
+      isTyping: true,
+      updatedAt: Date.now()
+    }).catch(() => {});
+  }, [identity]);
+
+  const handleTypingStop = useCallback(() => {
+    if (!typingRefPath.current) return;
+    remove(typingRefPath.current).catch(() => {});
+  }, []);
+
+  // Send Encrypted Message or Animated Character
+  const handleSendMessage = async ({ text, file, replyTo, isCharacter, character }) => {
+    if (!activeRoom || !identity) return;
+    const cleanText = sanitizeText(text || '');
+    if (!cleanText && !file && !isCharacter) return;
+
+    const now = Date.now();
+    const msgId = `msg_${now}_${Math.floor(Math.random() * 10000)}`;
+    const payload = {
       id: msgId,
-      senderId: user?.uid || userNickname,
-      senderName: userNickname || 'User',
-      senderAvatar,
-      text: text ? text.trim() : '',
+      createdAt: now,
+      dateLabel: formatDateHeader(now),
+      time: formatTimeShort(now),
+      senderId: identity.uid,
+      senderName: identity.username,
+      direction: 'idr',
+      text: cleanText,
       file: file || null,
       replyTo: replyTo || null,
-      timestamp: timestampStr,
+      isCharacter: Boolean(isCharacter),
+      character: character || null,
       reactions: {}
     };
 
-    const exactRoomKey = getExactRoomKey(currentRoomId);
+    // Optimistic local state update
+    setMessagesByRoom((prev) => ({
+      ...prev,
+      [activeRoom.id]: [...(prev[activeRoom.id] || []), payload]
+    }));
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.id === activeRoom.id
+          ? {
+              ...r,
+              lastPreview: isCharacter
+                ? `${character} Animated character`
+                : cleanText || (file ? 'Attachment' : ''),
+              lastTime: payload.time
+            }
+          : r
+      )
+    );
+
+    if (soundEnabled) playNotificationSound();
+
+    // Encrypt before persisting to Firebase RTDB
     try {
-      const rtdbMessagesRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${msgId}`);
-      await set(rtdbMessagesRef, messagePayload);
-      if (soundEnabled) playNotificationSound();
-    } catch (err) {
-      console.error('RTDB send error:', err);
+      const exactRoomKey = getExactRoomKey(activeRoom.name);
+      const encrypted = await encryptPayload(payload, exactRoomKey);
+      const msgRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${msgId}`);
+      await set(msgRef, {
+        id: msgId,
+        createdAt: now,
+        encrypted,
+        reactions: {}
+      });
+    } catch {
+      // Offline / demo local persistence continues smoothly
     }
   };
 
-  // Handle Real-Time Emoji Reaction Toggle
   const handleReactMessage = async (messageId, emoji) => {
-    if (!currentRoomId || !userNickname) return;
-    const exactRoomKey = getExactRoomKey(currentRoomId);
-    const targetMsg = messages.find(m => m.id === messageId);
-    if (!targetMsg) return;
+    if (!activeRoom || !identity) return;
+    const roomMsgs = messagesByRoom[activeRoom.id] || [];
+    const target = roomMsgs.find((m) => m.id === messageId);
+    if (!target) return;
 
-    const currentReactions = targetMsg.reactions || {};
-    const usersForEmoji = Array.isArray(currentReactions[emoji]) ? [...currentReactions[emoji]] : [];
-    
-    let updatedUsers;
-    if (usersForEmoji.includes(userNickname)) {
-      updatedUsers = usersForEmoji.filter(u => u !== userNickname);
-    } else {
-      updatedUsers = [...usersForEmoji, userNickname];
-    }
+    const currentReactions = target.reactions || {};
+    const currentUsers = Array.isArray(currentReactions[emoji])
+      ? [...currentReactions[emoji]]
+      : [];
+
+    const hasReacted = currentUsers.includes(identity.username);
+    const updatedUsers = hasReacted
+      ? currentUsers.filter((u) => u !== identity.username)
+      : [...currentUsers, identity.username];
 
     const updatedReactions = { ...currentReactions };
     if (updatedUsers.length > 0) {
@@ -222,288 +676,206 @@ export default function App() {
       delete updatedReactions[emoji];
     }
 
+    setMessagesByRoom((prev) => ({
+      ...prev,
+      [activeRoom.id]: (prev[activeRoom.id] || []).map((m) =>
+        m.id === messageId ? { ...m, reactions: updatedReactions } : m
+      )
+    }));
+
     try {
-      const reactionsRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${messageId}/reactions`);
-      await set(reactionsRef, updatedReactions);
-    } catch (err) {
-      console.warn('Reaction update error:', err);
+      const exactRoomKey = getExactRoomKey(activeRoom.name);
+      await set(
+        ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${messageId}/reactions`),
+        updatedReactions
+      );
+    } catch {
+      // ignore offline
     }
   };
 
-  // Handle Single Message Delete (One by One)
   const handleDeleteMessage = async (messageId) => {
-    if (!currentRoomId || !messageId) return;
-
-    setMessages((prev) => prev.filter((m) => m.id !== messageId));
-
-    try {
-      const exactRoomKey = getExactRoomKey(currentRoomId);
-      const msgRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${messageId}`);
-      await remove(msgRef);
-    } catch (err) {
-      console.warn('Delete message error:', err);
-    }
-  };
-
-  // Handle Clear ALL Messages in Secret Room
-  const handleClearAllMessages = async () => {
-    if (!currentRoomId) return;
-
-    const confirmed = window.confirm(`Are you sure you want to clear ALL messages in room "${currentRoomId}"? This action cannot be undone.`);
-    if (!confirmed) return;
-
-    setMessages([]);
+    if (!activeRoom || !messageId) return;
+    setMessagesByRoom((prev) => ({
+      ...prev,
+      [activeRoom.id]: (prev[activeRoom.id] || []).filter((m) => m.id !== messageId)
+    }));
+    showToast('Message deleted');
 
     try {
-      const exactRoomKey = getExactRoomKey(currentRoomId);
-      const messagesRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages`);
-      await remove(messagesRef);
-    } catch (err) {
-      console.warn('Clear all messages error:', err);
+      const exactRoomKey = getExactRoomKey(activeRoom.name);
+      await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${messageId}`));
+    } catch {
+      // ignore
     }
   };
 
-  const handleSaveTheme = (newTheme) => {
-    setCustomTheme(newTheme);
-    localStorage.setItem('chat_custom_theme', JSON.stringify(newTheme));
-  };
+  const handleClearChat = async () => {
+    if (!activeRoom) return;
+    setMessagesByRoom((prev) => ({
+      ...prev,
+      [activeRoom.id]: []
+    }));
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.id === activeRoom.id ? { ...r, lastPreview: 'Chat cleared', lastTime: '' } : r
+      )
+    );
+    showToast(`Cleared messages in #${activeRoom.name}`);
 
-  const handleSaveAvatar = (newAvatarUrl) => {
-    setCustomAvatar(newAvatarUrl);
-    localStorage.setItem('chat_custom_avatar', newAvatarUrl);
-  };
-
-  const handleLogout = async () => {
-    if (currentRoomId && userNickname) {
-      try {
-        const exactRoomKey = getExactRoomKey(currentRoomId);
-        const safeUserKey = (user?.uid || userNickname).replace(/[^a-zA-Z0-9_-]/g, '_');
-        await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`));
-      } catch (e) {}
+    try {
+      const exactRoomKey = getExactRoomKey(activeRoom.name);
+      await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages`));
+    } catch {
+      // ignore
     }
-    await signOut(auth);
-    setUser(null);
-    setCurrentRoomId(null);
   };
 
-  const activeRoom = rooms.find((r) => r.id === currentRoomId) || {
-    id: currentRoomId,
-    name: currentRoomId,
-    description: 'Secret 2-Person Room'
-  };
+  const handleDeleteChat = async () => {
+    if (!activeRoom || rooms.length <= 1) return;
+    const deletedRoom = activeRoom;
+    const remaining = rooms.filter((r) => r.id !== deletedRoom.id);
+    setRooms(remaining);
+    setActiveRoomId(remaining[0].id);
+    setMessagesByRoom((prev) => {
+      const copy = { ...prev };
+      delete copy[deletedRoom.id];
+      return copy;
+    });
+    showToast(`Deleted room #${deletedRoom.name}`);
 
-  const currentUserObj = {
-    id: user?.uid || userNickname,
-    username: userNickname || user?.email || 'User',
-    avatar: customAvatar || getSafeAvatarUrl(userNickname, user?.photoURL)
-  };
-
-  // Compute Dynamic Theme CSS Variables (Swapped Pairs + Mood Gradients + Photo Position Adjustment)
-  const getThemeStyle = () => {
-    let selfBg = 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)'; // Blue (sent)
-    let selfText = '#ffffff';
-    let otherBg = 'linear-gradient(135deg, #10b981 0%, #059669 100%)'; // Green (received)
-    let otherText = '#ffffff';
-
-    if (customTheme.colorPair === 'grey-purple') {
-      selfBg = 'linear-gradient(135deg, #475569 0%, #334155 100%)'; // Grey (sent)
-      otherBg = 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)'; // Purple (received)
-    } else if (customTheme.colorPair === 'grey-green') {
-      selfBg = 'linear-gradient(135deg, #475569 0%, #334155 100%)'; // Grey (sent)
-      otherBg = 'linear-gradient(135deg, #10b981 0%, #059669 100%)'; // Green (received)
-    } else if (customTheme.colorPair === 'lightblue-darkblue') {
-      selfBg = 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)'; // Light Blue (sent)
-      otherBg = 'linear-gradient(135deg, #1e3a8a 0%, #172554 100%)'; // Dark Blue (received)
+    try {
+      const exactRoomKey = getExactRoomKey(deletedRoom.name);
+      await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages`));
+    } catch {
+      // ignore
     }
-
-    // Patterns, Solid Colors & Mood Gradients
-    const baseGradient = darkMode
-      ? 'linear-gradient(135deg, #1e0b36 0%, #3b0742 40%, #170326 100%)'
-      : 'linear-gradient(135deg, #eef2ff 0%, #e0e7ff 40%, #c7d2fe 100%)';
-    let chatBg = baseGradient;
-    const bgFit = customTheme.bgFit || 'cover';
-    const bgPosition = customTheme.bgPosition || 'center';
-
-    if (customTheme.pattern === 'custom-gallery' && customTheme.customBgImage) {
-      chatBg = `url("${customTheme.customBgImage}") ${bgPosition}/${bgFit} no-repeat fixed`;
-    } else if (customTheme.pattern === 'romantic-dusk' || !customTheme.pattern) {
-      const heartPattern = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><text x="12" y="38" font-size="20" opacity="0.45">💖</text><text x="50" y="70" font-size="14" opacity="0.35">✨</text></svg>`);
-      chatBg = `url("data:image/svg+xml,${heartPattern}") 0 0/80px 80px repeat, linear-gradient(135deg, #2e0854 0%, #4a0033 50%, #1a0022 100%)`;
-    } else if (customTheme.pattern === 'moonlight-romance') {
-      const starPattern = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="70" height="70" viewBox="0 0 70 70"><text x="10" y="32" font-size="16" opacity="0.45">💕</text><text x="42" y="60" font-size="14" opacity="0.35">⭐</text></svg>`);
-      chatBg = `url("data:image/svg+xml,${starPattern}") 0 0/70px 70px repeat, radial-gradient(circle at 50% 30%, #4c1d95 0%, #1e1b4b 70%, #0f172a 100%)`;
-    } else if (customTheme.pattern === 'night-aurora') {
-      chatBg = `linear-gradient(135deg, #022c22 0%, #0f172a 50%, #030712 100%)`;
-    } else if (customTheme.pattern === 'galaxy-night') {
-      const galaxyPattern = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60"><text x="10" y="24" font-size="14" opacity="0.5">✨</text><text x="36" y="50" font-size="12" opacity="0.4">⭐</text></svg>`);
-      chatBg = `url("data:image/svg+xml,${galaxyPattern}") 0 0/60px 60px repeat, radial-gradient(circle at 20% 20%, #311b92 0%, #0a0a23 70%, #000000 100%)`;
-    } else if (customTheme.pattern === 'sunset-joy') {
-      chatBg = `linear-gradient(135deg, #451a03 0%, #7c2d12 50%, #1e1b4b 100%)`;
-    } else if (customTheme.pattern === 'tropical-fresh') {
-      chatBg = `linear-gradient(135deg, #064e3b 0%, #0f766e 50%, #0f172a 100%)`;
-    } else if (customTheme.pattern === 'solid-oled') {
-      chatBg = '#000000';
-    } else if (customTheme.pattern === 'flowers') {
-      const flowerSvg = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="70" height="70" viewBox="0 0 70 70"><text x="10" y="35" font-size="22">🌸</text><text x="40" y="62" font-size="18" opacity="0.6">🌺</text></svg>`);
-      chatBg = `url("data:image/svg+xml,${flowerSvg}") 0 0/70px 70px repeat, ${baseGradient}`;
-    } else if (customTheme.pattern === 'hearts') {
-      const heartSvg = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60"><text x="10" y="30" font-size="20">❤️</text><text x="35" y="52" font-size="16" opacity="0.65">💖</text></svg>`);
-      chatBg = `url("data:image/svg+xml,${heartSvg}") 0 0/60px 60px repeat, ${baseGradient}`;
-    } else if (customTheme.pattern === 'teddies') {
-      const teddySvg = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><text x="12" y="40" font-size="26">🧸</text><text x="50" y="70" font-size="18" opacity="0.7">⭐</text></svg>`);
-      chatBg = `url("data:image/svg+xml,${teddySvg}") 0 0/80px 80px repeat, ${baseGradient}`;
-    } else if (customTheme.pattern === 'grid') {
-      const gridColor = darkMode ? '#334155' : '#cbd5e1';
-      chatBg = `radial-gradient(${gridColor} 1px, transparent 1px) 0 0 / 16px 16px, ${baseGradient}`;
-    }
-
-    const dimmingVal = customTheme.bgDimming !== undefined ? customTheme.bgDimming : 30;
-
-    return {
-      '--msg-self-bg': selfBg,
-      '--msg-self-text': selfText,
-      '--msg-other-bg': otherBg,
-      '--msg-other-text': otherText,
-      '--bg-chat': chatBg,
-      '--bg-dimming-opacity': `${dimmingVal / 100}`
-    };
   };
+
+  const currentMessages = activeRoom ? messagesByRoom[activeRoom.id] || [] : [];
+  const safeSelfKey = identity
+    ? (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_')
+    : '';
+  const onlinePeers = roomMembers.filter(
+    (m) => m.id !== safeSelfKey && m.status === 'online'
+  );
+  const offlinePeers = roomMembers.filter(
+    (m) => m.id !== safeSelfKey && m.status !== 'online'
+  );
+
+  const activeSectionStyle = sectionColors[themeMode] || {};
 
   return (
-    <div className={`app-container ${darkMode ? 'dark' : ''} ${mobileView === 'rooms' ? 'mobile-rooms-view' : 'mobile-chat-view'}`} style={getThemeStyle()}>
-      {!currentRoomId ? (
+    <>
+      {!isWorkspaceUnlocked ? (
         <>
-          <DsaNotesCover onUnlockSecretRoom={() => {
-            if (user) {
-              setShowRoomModal(true);
-            } else {
-              setShowAuthModal(true);
-            }
-          }} />
+          <DsaNotesCover
+            themeMode={themeMode}
+            onToggleTheme={handleToggleTheme}
+            onOpenStealthGate={() => setIsGateOpen(true)}
+          />
 
-          {showAuthModal && (
-            <AuthModal
-              onClose={() => setShowAuthModal(false)}
-              onAuthSuccess={(authUser) => {
-                setUser(authUser);
-                setShowAuthModal(false);
-                setShowRoomModal(true);
-              }}
-            />
-          )}
-
-          {showRoomModal && (
-            <RoomSelectModal
-              user={user}
-              onJoinRoom={handleJoinSecretRoom}
-            />
-          )}
+          <StealthGateModal
+            isOpen={isGateOpen}
+            firebaseUser={firebaseUser}
+            existingIdentity={identity}
+            onCloseToNotes={() => setIsGateOpen(false)}
+            onUnlocked={(unlockedIdentity) => {
+              setIdentity(unlockedIdentity);
+              setIsGateOpen(false);
+              setIsWorkspaceUnlocked(true);
+            }}
+          />
         </>
       ) : (
-        <>
-          {mobileOpen && (
+        <div className="workspace-shell">
+          <Sidebar
+            currentUser={identity}
+            rooms={rooms}
+            activeRoomId={activeRoom?.id}
+            roomPresenceMap={roomPresenceMap}
+            unreadCounts={unreadCounts}
+            themeMode={themeMode}
+            customBgStyle={activeSectionStyle.sidebar}
+            mobileOpen={mobileSidebarOpen}
+            onCloseMobile={() => setMobileSidebarOpen(false)}
+            onSelectRoom={(roomId) => {
+              setActiveRoomId(roomId);
+              setUnreadCounts((prev) => ({ ...prev, [roomId]: 0 }));
+            }}
+            onConnectRoom={handleConnectRoom}
+            onQuickReturn={handleQuickReturnAndLock}
+            onToggleTheme={handleToggleTheme}
+            onOpenSettings={() => setShowSettingsDrawer(true)}
+          />
+
+          {mobileSidebarOpen && (
             <div
-              style={{
-                position: 'fixed',
-                inset: 0,
-                backgroundColor: 'rgba(15, 23, 42, 0.6)',
-                backdropFilter: 'blur(4px)',
-                zIndex: 45
-              }}
-              onClick={() => setMobileOpen(false)}
+              className="settings-backdrop"
+              style={{ zIndex: 25 }}
+              onClick={() => setMobileSidebarOpen(false)}
             />
           )}
-
-          <Sidebar
-            currentUser={currentUserObj}
-            rooms={rooms}
-            currentRoomId={currentRoomId}
-            activeDMUser={activeDMUser}
-            onlineUsers={onlineUsers}
-            unreadCounts={unreadCounts}
-            onSelectRoom={(roomId) => {
-              setCurrentRoomId(roomId);
-              setActiveDMUser(null);
-              setMobileView('chat');
-            }}
-            onSelectDM={(dmUser) => {
-              setActiveDMUser(dmUser);
-              setMobileView('chat');
-            }}
-            onOpenCreateRoomModal={() => setShowCreateRoomModal(true)}
-            onOpenSettings={() => setShowSettingsModal(true)}
-            onLogout={handleLogout}
-            mobileOpen={mobileOpen}
-            onCloseMobile={() => setMobileOpen(false)}
-          />
 
           <ChatArea
             activeRoom={activeRoom}
-            activeDMUser={activeDMUser}
-            messages={messages}
-            currentUser={currentUserObj}
+            messages={currentMessages}
+            currentUser={identity}
+            onlinePeers={onlinePeers}
+            offlinePeers={offlinePeers}
             typingUsers={typingUsers}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             soundEnabled={soundEnabled}
-            onToggleSound={() => setSoundEnabled(!soundEnabled)}
-            darkMode={darkMode}
-            onToggleTheme={() => setDarkMode(!darkMode)}
-            showOnlinePanel={showOnlinePanel}
-            onToggleOnlinePanel={() => setShowOnlinePanel(!showOnlinePanel)}
-            onToggleMobileSidebar={() => setMobileOpen(!mobileOpen)}
-            onBackToRooms={() => setMobileView('rooms')}
-            onOpenSettings={() => setShowSettingsModal(true)}
+            onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            showMembersPanel={showMembersPanel}
+            onToggleMembersPanel={() => setShowMembersPanel((prev) => !prev)}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            onQuickReturn={handleQuickReturnAndLock}
+            onOpenSettings={() => setShowSettingsDrawer(true)}
             onSendMessage={handleSendMessage}
-            onTypingStart={() => {}}
-            onTypingStop={() => {}}
+            onTypingStart={handleTypingStart}
+            onTypingStop={handleTypingStop}
             onReactMessage={handleReactMessage}
             onDeleteMessage={handleDeleteMessage}
-            onClearAllMessages={handleClearAllMessages}
             onImageClick={(url) => setPreviewImageUrl(url)}
+            onToast={showToast}
+            themeMode={themeMode}
+            particleMode={particleMode}
+            bgImageUrl={bgImageUrl}
+            bgDullness={bgDullness}
+            customPanelBg={activeSectionStyle.panel}
+            customHeaderBg={activeSectionStyle.header}
           />
 
-          {showOnlinePanel && (
-            <>
-              <div
-                className="mobile-online-backdrop"
-                style={{
-                  position: 'fixed',
-                  inset: 0,
-                  backgroundColor: 'rgba(15, 23, 42, 0.6)',
-                  backdropFilter: 'blur(4px)',
-                  zIndex: 45
-                }}
-                onClick={() => setShowOnlinePanel(false)}
-              />
-              <OnlineUsers
-                onlineUsers={onlineUsers}
-                currentUser={currentUserObj}
-                onSelectDM={(dmUser) => {
-                  setActiveDMUser(dmUser);
-                  setShowOnlinePanel(false);
-                }}
-                isOpen={showOnlinePanel}
-              />
-            </>
-          )}
+          <OnlineUsers
+            members={roomMembers}
+            currentUser={identity}
+            typingUsers={typingUsers}
+            isOpen={showMembersPanel}
+            onClose={() => setShowMembersPanel(false)}
+          />
 
-          {showCreateRoomModal && (
-            <CreateRoomModal
-              onClose={() => setShowCreateRoomModal(false)}
-              onCreateRoom={({ name }) => handleJoinSecretRoom({ roomId: name, nickname: userNickname })}
-            />
-          )}
-
-          {showSettingsModal && (
-            <SettingsModal
-              currentTheme={customTheme}
-              currentUser={currentUserObj}
-              onSaveTheme={handleSaveTheme}
-              onSaveAvatar={handleSaveAvatar}
-              onClose={() => setShowSettingsModal(false)}
-            />
-          )}
+          <SettingsDrawer
+            isOpen={showSettingsDrawer}
+            onClose={() => setShowSettingsDrawer(false)}
+            themeMode={themeMode}
+            onSetThemeMode={handleSetThemeMode}
+            sectionColors={sectionColors}
+            onSetSectionColor={handleSetSectionColor}
+            onResetSectionColors={handleResetSectionColors}
+            bgImageUrl={bgImageUrl}
+            onSetBgImage={setBgImageUrl}
+            bgDullness={bgDullness}
+            onSetBgDullness={setBgDullness}
+            particleMode={particleMode}
+            onSetParticleMode={setParticleMode}
+            activeRoomName={activeRoom?.name || ''}
+            onClearChat={handleClearChat}
+            onDeleteChat={handleDeleteChat}
+            canDeleteRoom={rooms.length > 1}
+            onToast={showToast}
+          />
 
           {previewImageUrl && (
             <ImagePreviewModal
@@ -511,8 +883,10 @@ export default function App() {
               onClose={() => setPreviewImageUrl(null)}
             />
           )}
-        </>
+
+          {toastMsg && <div className="workspace-toast">{toastMsg}</div>}
+        </div>
       )}
-    </div>
+    </>
   );
 }

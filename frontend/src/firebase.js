@@ -34,6 +34,7 @@ import {
   push,
   onValue,
   set,
+  update,
   get,
   remove,
   onDisconnect
@@ -91,6 +92,7 @@ export {
   push,
   onValue,
   set,
+  update,
   get,
   remove,
   onDisconnect
