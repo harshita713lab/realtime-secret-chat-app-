@@ -249,7 +249,13 @@ export default function SettingsDrawer({
                 <button
                   type="button"
                   className="settings-menu-card warn-hover"
-                  onClick={() => setConfirmAction('clear')}
+                  onClick={() => {
+                    if (!activeRoomName) {
+                      onToast?.('Enter a room first');
+                      return;
+                    }
+                    setConfirmAction('clear');
+                  }}
                 >
                   <div>
                     <div style={{ fontWeight: 600, fontSize: '0.9rem', color: '#fbbf24' }}>

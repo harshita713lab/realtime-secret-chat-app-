@@ -1,60 +1,82 @@
-// Native 100% Real-Time Cross-Window & WebSockets Synchronization Engine (Zero External Dependencies)
+// Real-Time Cross-Tab & Local Fallback Engine (Messages, Typing Status, Presence & 2-Person Room Registry)
+
+const MEMBERS_PREFIX = 'codex_room_members_';
+const MESSAGES_PREFIX = 'codex_room_messages_';
+const SYNC_EVENT_PREFIX = 'codex_sync_event_';
+
+export function getLocalRoomMembers(exactRoomKey) {
+  try {
+    const raw = localStorage.getItem(`${MEMBERS_PREFIX}${exactRoomKey}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setLocalRoomMembers(exactRoomKey, members) {
+  try {
+    localStorage.setItem(`${MEMBERS_PREFIX}${exactRoomKey}`, JSON.stringify(members));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function getLocalRoomMessages(exactRoomKey) {
+  try {
+    const raw = localStorage.getItem(`${MESSAGES_PREFIX}${exactRoomKey}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setLocalRoomMessages(exactRoomKey, messages) {
+  try {
+    localStorage.setItem(`${MESSAGES_PREFIX}${exactRoomKey}`, JSON.stringify(messages));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 class NativeRealtimeEngine {
   constructor() {
-    this.currentRoomId = null;
-    this.userNickname = '';
-    this.onMessageCallback = null;
-    this.onMemberCallback = null;
+    this.exactRoomKey = null;
+    this.userId = '';
     this.channel = null;
     this.storageHandler = null;
+    this.listeners = {};
   }
 
-  initRoom(roomId, nickname, onMessage, onMemberJoined) {
-    this.currentRoomId = roomId;
-    this.userNickname = nickname;
-    this.onMessageCallback = onMessage;
-    this.onMemberCallback = onMemberJoined;
+  initRoom(exactRoomKey, userId, handlers = {}) {
+    this.leave();
+    this.exactRoomKey = exactRoomKey;
+    this.userId = userId;
+    this.listeners = handlers;
 
-    const safeRoomKey = roomId.replace(/[^a-zA-Z0-9_-]/g, '_');
-
-    // 1. Native BroadcastChannel Sync
     if (typeof BroadcastChannel !== 'undefined') {
       try {
-        if (this.channel) this.channel.close();
-        this.channel = new BroadcastChannel(`secret_chatapp_room_${safeRoomKey}`);
-        
+        this.channel = new BroadcastChannel(`codex_room_bus_${exactRoomKey}`);
         this.channel.onmessage = (event) => {
-          if (event.data) {
-            if (event.data.type === 'NEW_CHAT_MESSAGE' && this.onMessageCallback) {
-              this.onMessageCallback(event.data.message);
-            } else if (event.data.type === 'MEMBER_JOINED' && this.onMemberCallback) {
-              this.onMemberCallback(event.data.nickname);
-            }
+          if (event?.data) {
+            this._dispatch(event.data);
           }
         };
-
-        // Announce presence to other tabs
-        this.channel.postMessage({ type: 'MEMBER_JOINED', nickname: this.userNickname });
-      } catch (err) {
-        console.warn('BroadcastChannel fallback:', err);
+      } catch {
+        this.channel = null;
       }
     }
 
-    // 2. Native Storage Event Sync (Works across all windows & Incognito)
-    if (this.storageHandler) {
-      window.removeEventListener('storage', this.storageHandler);
-    }
-
     this.storageHandler = (e) => {
-      if (e.key === `sync_msg_${safeRoomKey}` && e.newValue) {
+      if (e.key === `${SYNC_EVENT_PREFIX}${exactRoomKey}` && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue);
-          if (parsed && parsed.senderName !== this.userNickname && this.onMessageCallback) {
-            this.onMessageCallback(parsed);
+          if (parsed && parsed._sender !== this.userId) {
+            this._dispatch(parsed);
           }
-        } catch (err) {
-          console.warn('Storage sync parse error:', err);
+        } catch {
+          // ignore parse errors
         }
       }
     };
@@ -62,43 +84,65 @@ class NativeRealtimeEngine {
     window.addEventListener('storage', this.storageHandler);
   }
 
-  sendMessage(messageObj) {
-    if (!this.currentRoomId) return;
-    const safeRoomKey = this.currentRoomId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  _dispatch(event) {
+    if (!event || !event.type) return;
+    if (event.type === 'NEW_MESSAGE' && this.listeners.onMessage) {
+      this.listeners.onMessage(event.payload);
+    } else if (event.type === 'REACT_MESSAGE' && this.listeners.onReact) {
+      this.listeners.onReact(event.payload);
+    } else if (event.type === 'DELETE_MESSAGE' && this.listeners.onDelete) {
+      this.listeners.onDelete(event.payload);
+    } else if (event.type === 'CLEAR_CHAT' && this.listeners.onClear) {
+      this.listeners.onClear();
+    } else if (event.type === 'TYPING_STATE' && this.listeners.onTyping) {
+      this.listeners.onTyping(event.payload);
+    } else if (event.type === 'PRESENCE_UPDATE' && this.listeners.onPresence) {
+      this.listeners.onPresence(event.payload);
+    }
+  }
 
-    // 1. Post to BroadcastChannel
+  emit(type, payload = {}) {
+    if (!this.exactRoomKey) return;
+    const envelope = {
+      type,
+      payload,
+      _sender: this.userId,
+      _nonce: `${Date.now()}_${Math.random()}`
+    };
+
     if (this.channel) {
       try {
-        this.channel.postMessage({
-          type: 'NEW_CHAT_MESSAGE',
-          message: messageObj
-        });
-      } catch (err) {
-        console.warn('Channel post error:', err);
+        this.channel.postMessage(envelope);
+      } catch {
+        // ignore
       }
     }
 
-    // 2. Write to LocalStorage event signal
     try {
-      const storageKey = `sync_msg_${safeRoomKey}`;
-      localStorage.setItem(storageKey, JSON.stringify({
-        ...messageObj,
-        _syncId: Date.now() + Math.random()
-      }));
-    } catch (err) {
-      console.warn('Storage set error:', err);
+      localStorage.setItem(
+        `${SYNC_EVENT_PREFIX}${this.exactRoomKey}`,
+        JSON.stringify(envelope)
+      );
+    } catch {
+      // ignore
     }
   }
 
   leave() {
     if (this.channel) {
-      try { this.channel.close(); } catch (e) {}
+      try {
+        this.channel.close();
+      } catch {
+        // ignore
+      }
       this.channel = null;
     }
     if (this.storageHandler) {
       window.removeEventListener('storage', this.storageHandler);
       this.storageHandler = null;
     }
+    this.exactRoomKey = null;
+    this.listeners = {};
   }
 }
 

@@ -27,6 +27,7 @@ export default function MessageInput({
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const lastTypingEmitRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -39,12 +40,18 @@ export default function MessageInput({
     setText(val);
 
     if (val.trim().length > 0) {
-      onTypingStart?.();
+      const now = Date.now();
+      if (now - lastTypingEmitRef.current > 900) {
+        lastTypingEmitRef.current = now;
+        onTypingStart?.();
+      }
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = setTimeout(() => {
+        lastTypingEmitRef.current = 0;
         onTypingStop?.();
       }, 1800);
     } else {
+      lastTypingEmitRef.current = 0;
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       onTypingStop?.();
     }

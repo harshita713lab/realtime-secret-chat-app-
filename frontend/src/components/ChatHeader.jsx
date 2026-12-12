@@ -82,26 +82,39 @@ export default function ChatHeader({
             ☰
           </button>
 
-          <div className="header-room-avatar">
-            <span>{activeRoom?.initials || activeRoom?.name?.slice(0, 2).toUpperCase() || 'RM'}</span>
-            <span
-              className="room-status-corner"
-              style={{
-                background: anyPeerOnline ? '#2dd4bf' : '#64748b',
-                borderColor: 'var(--chat-sidebar-bg)'
-              }}
-            />
-          </div>
+          {activeRoom ? (
+            <>
+              <div className="header-room-avatar">
+                <span>{activeRoom.initials || activeRoom.name.slice(0, 2).toUpperCase()}</span>
+                <span
+                  className="room-status-corner"
+                  style={{
+                    background: anyPeerOnline ? '#2dd4bf' : '#64748b',
+                    borderColor: 'var(--chat-sidebar-bg)'
+                  }}
+                />
+              </div>
 
-          <div style={{ minWidth: 0 }}>
-            <div className="header-title-row">
-              <h2 className="header-room-title">{activeRoom?.name || 'Select a room'}</h2>
-              {activeRoom?.person && (
-                <span className="header-person-pill">with {activeRoom.person}</span>
-              )}
+              <div style={{ minWidth: 0 }}>
+                <div className="header-title-row">
+                  <h2 className="header-room-title">{activeRoom.name}</h2>
+                  {activeRoom.person && (
+                    <span className="header-person-pill">with {activeRoom.person}</span>
+                  )}
+                </div>
+                <p className="header-presence-line">{renderPresenceStatus()}</p>
+              </div>
+            </>
+          ) : (
+            <div style={{ minWidth: 0 }}>
+              <h2 className="header-room-title" style={{ opacity: 0.78 }}>
+                Private Study Workspace
+              </h2>
+              <p className="header-presence-line" style={{ opacity: 0.6 }}>
+                Enter a shared room name to connect (max 2 people per room)
+              </p>
             </div>
-            <p className="header-presence-line">{renderPresenceStatus()}</p>
-          </div>
+          )}
         </div>
 
         <div className="header-actions">

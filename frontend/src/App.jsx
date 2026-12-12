@@ -8,12 +8,20 @@ import SettingsDrawer from './components/SettingsDrawer';
 import ImagePreviewModal from './components/ImagePreviewModal';
 import { playNotificationSound } from './utils/sound';
 import {
+  realtimeEngine,
+  getLocalRoomMembers,
+  setLocalRoomMembers,
+  getLocalRoomMessages,
+  setLocalRoomMessages
+} from './utils/realtime';
+import {
   auth,
   rtdb,
   onAuthStateChanged,
   ref,
   onValue,
   set,
+  get,
   update,
   remove,
   onDisconnect
@@ -28,100 +36,30 @@ import {
   formatTimeShort
 } from './utils/security';
 
-const DEFAULT_ROOMS = [
-  {
-    id: 'dp-grinders',
-    name: 'dp-grinders',
-    person: '@aanya',
-    initials: 'DP',
-    lastPreview: 'Clean. Let’s review Dijkstra + binary lifting before tonight’s mock.',
-    lastTime: '10:42'
-  },
-  {
-    id: 'graph-theory',
-    name: 'graph-theory',
-    person: '@kabir',
-    initials: 'GT',
-    lastPreview: 'Tarjan’s bridge-finding algorithm uses discovery time and low-link values.',
-    lastTime: '09:15'
-  },
-  {
-    id: 'private-scratchpad',
-    name: 'private-scratchpad',
-    person: 'Self',
-    initials: 'PS',
-    lastPreview: 'Press Esc anytime to snap back to the DSA Monograph front page.',
-    lastTime: '08:00'
-  }
-];
-
-const SEEDED_MESSAGES = {
-  'dp-grinders': [
-    {
-      id: 'seed-m1',
-      createdAt: Date.now() - 86400000,
-      dateLabel: 'Yesterday',
-      direction: 'udr',
-      senderId: 'peer_aanya',
-      senderName: '@aanya',
-      text: 'Did you optimize the 0/1 Knapsack memory down to a single 1D array yet?',
-      time: '21:14',
-      reactions: { '🧠': ['you'] }
-    },
-    {
-      id: 'seed-m2',
-      createdAt: Date.now() - 86200000,
-      dateLabel: 'Yesterday',
-      direction: 'idr',
-      senderId: 'self',
-      senderName: 'You',
-      text: 'Yes! Iterating capacity backwards from W down to weight[i] keeps previous row states intact in O(W) space.',
-      time: '21:17',
-      reactions: { '🔥': ['@aanya'] }
-    },
-    {
-      id: 'seed-m3',
-      createdAt: Date.now() - 3600000,
-      dateLabel: 'Today',
-      direction: 'udr',
-      senderId: 'peer_aanya',
-      senderName: '@aanya',
-      text: 'Clean. Let’s review Dijkstra + binary lifting before tonight’s mock.',
-      time: '10:42',
-      reactions: {}
-    }
-  ],
-  'graph-theory': [
-    {
-      id: 'seed-g1',
-      createdAt: Date.now() - 7200000,
-      dateLabel: 'Today',
-      direction: 'udr',
-      senderId: 'peer_kabir',
-      senderName: '@kabir',
-      text: 'Tarjan’s bridge-finding algorithm uses discovery time and low-link values in one DFS pass.',
-      time: '09:15',
-      reactions: { '✅': ['you'] }
-    }
-  ],
-  'private-scratchpad': [
-    {
-      id: 'seed-s1',
-      createdAt: Date.now() - 10800000,
-      dateLabel: 'Today',
-      direction: 'idr',
-      senderId: 'self',
-      senderName: 'You',
-      text: 'Remember: Press Esc anytime to snap back to the DSA Monograph front page.',
-      time: '08:00',
-      reactions: {}
-    }
-  ]
-};
-
 const APPEARANCE_STORAGE_KEY = 'codex_workspace_appearance_v1';
-const ROOMS_STORAGE_KEY = 'codex_connected_rooms_v1';
+const USER_ROOMS_PREFIX = 'codex_user_rooms_';
+const MAX_ROOM_MEMBERS = 2;
 const IDLE_LOCK_MS = 10 * 60 * 1000;
+
+function loadUserRooms(uid) {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(`${USER_ROOMS_PREFIX}${uid}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveUserRooms(uid, roomsList) {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${USER_ROOMS_PREFIX}${uid}`, JSON.stringify(roomsList));
+  } catch {
+    // ignore
+  }
+}
 
 export default function App() {
   const [themeMode, setThemeMode] = useState(() => {
@@ -186,33 +124,19 @@ export default function App() {
     }
   });
 
-  // View state: stays on stealth DSA notes until PIN-verified
   const [isGateOpen, setIsGateOpen] = useState(false);
   const [isWorkspaceUnlocked, setIsWorkspaceUnlocked] = useState(false);
 
-  const [rooms, setRooms] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(ROOMS_STORAGE_KEY) || 'null');
-      return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_ROOMS;
-    } catch {
-      return DEFAULT_ROOMS;
-    }
-  });
-  const [activeRoomId, setActiveRoomId] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(ROOMS_STORAGE_KEY) || 'null');
-      return Array.isArray(saved) && saved.length > 0 ? saved[0].id : DEFAULT_ROOMS[0].id;
-    } catch {
-      return DEFAULT_ROOMS[0].id;
-    }
-  });
-
-  // Per-room message cache (populated by RTDB + local fallback)
-  const [messagesByRoom, setMessagesByRoom] = useState(SEEDED_MESSAGES);
+  // Blank default state: NO pre-seeded rooms or messages!
+  const [rooms, setRooms] = useState([]);
+  const [activeRoomId, setActiveRoomId] = useState(null);
+  const [messagesByRoom, setMessagesByRoom] = useState({});
   const [roomMembers, setRoomMembers] = useState([]);
+  const [typingMap, setTypingMap] = useState({}); // { [userKey]: { username, updatedAt } }
   const [typingUsers, setTypingUsers] = useState([]);
   const [roomPresenceMap, setRoomPresenceMap] = useState({});
   const [unreadCounts, setUnreadCounts] = useState({});
+  const [roomJoinError, setRoomJoinError] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -230,10 +154,10 @@ export default function App() {
   const showToast = useCallback((msg) => {
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2200);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2500);
   }, []);
 
-  // Sync HTML data-theme (Light & Dark only) + persist appearance settings
+  // Sync data-theme (Light & Dark only) + persist appearance
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', themeMode);
     try {
@@ -248,18 +172,27 @@ export default function App() {
         })
       );
     } catch {
-      // ignore quota errors
+      // ignore
     }
   }, [themeMode, sectionColors, particleMode, bgImageUrl, bgDullness]);
 
-  // Persist connected rooms list
+  // Load ONLY the authenticated user's own connected rooms (others see blank default)
   useEffect(() => {
-    try {
-      localStorage.setItem(ROOMS_STORAGE_KEY, JSON.stringify(rooms));
-    } catch {
-      // ignore
+    if (!identity?.uid) {
+      setRooms([]);
+      setActiveRoomId(null);
+      return;
     }
-  }, [rooms]);
+    const userRooms = loadUserRooms(identity.uid);
+    setRooms(userRooms);
+    setActiveRoomId(userRooms.length > 0 ? userRooms[0].id : null);
+  }, [identity?.uid]);
+
+  // Persist user-scoped rooms whenever they change
+  useEffect(() => {
+    if (!identity?.uid) return;
+    saveUserRooms(identity.uid, rooms);
+  }, [rooms, identity?.uid]);
 
   // Firebase Auth listener
   useEffect(() => {
@@ -269,9 +202,23 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  const activeRoom = rooms.find((r) => r.id === activeRoomId) || null;
+
   // Quick Escape / Lock Workspace (Notes (Esc) or Escape key or Idle timeout)
   const handleQuickReturnAndLock = useCallback(async () => {
-    // Mark user offline with lastSeen and clear typing indicator before hiding workspace
+    realtimeEngine.emit('TYPING_STATE', {
+      id: identity?.uid || identity?.username,
+      username: identity?.username,
+      isTyping: false
+    });
+    realtimeEngine.emit('PRESENCE_UPDATE', {
+      id: identity?.uid || identity?.username,
+      username: identity?.username,
+      status: 'offline',
+      lastSeen: Date.now()
+    });
+    realtimeEngine.leave();
+
     if (typingRefPath.current) {
       try {
         await remove(typingRefPath.current);
@@ -295,6 +242,7 @@ export default function App() {
     setShowMembersPanel(false);
     setMobileSidebarOpen(false);
     setIsWorkspaceUnlocked(false);
+    setTypingMap({});
     setTypingUsers([]);
   }, [identity]);
 
@@ -330,15 +278,153 @@ export default function App() {
     };
   }, [isWorkspaceUnlocked, handleQuickReturnAndLock]);
 
-  const activeRoom = rooms.find((r) => r.id === activeRoomId) || rooms[0];
+  // Prune stale typing entries every second & keep typingUsers array synced
+  useEffect(() => {
+    const computeActiveTypers = () => {
+      const now = Date.now();
+      const activeNames = Object.values(typingMap)
+        .filter((entry) => entry && entry.isTyping && now - (entry.updatedAt || 0) < 3500)
+        .map((entry) => entry.username);
 
-  // Real-time Firebase RTDB Sync: Presence (Online/Offline + Last Seen), Typing Indicator & Encrypted Messages
+      setTypingUsers(activeNames);
+      if (activeRoom) {
+        setRoomPresenceMap((prev) => ({
+          ...prev,
+          [activeRoom.id]: {
+            ...prev[activeRoom.id],
+            typingLabel:
+              activeNames.length > 0
+                ? `${activeNames.map((u) => `@${u}`).join(', ')} is typing...`
+                : ''
+          }
+        }));
+      }
+    };
+
+    computeActiveTypers();
+    const timer = setInterval(computeActiveTypers, 1000);
+    return () => clearInterval(timer);
+  }, [typingMap, activeRoom?.id]);
+
+  // Real-Time Sync for Active Room (Firebase RTDB + Cross-Tab BroadcastChannel)
   useEffect(() => {
     if (!isWorkspaceUnlocked || !activeRoom || !identity?.username) return;
 
     const exactRoomKey = getExactRoomKey(activeRoom.name);
     const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
 
+    // Load cached room messages immediately
+    const localMsgs = getLocalRoomMessages(exactRoomKey);
+    if (localMsgs.length > 0) {
+      setMessagesByRoom((prev) => ({
+        ...prev,
+        [activeRoom.id]: prev[activeRoom.id]?.length ? prev[activeRoom.id] : localMsgs
+      }));
+    }
+
+    // Ensure self is registered in local 2-person member registry as online
+    const existingLocalMembers = getLocalRoomMembers(exactRoomKey);
+    const updatedLocalMembers = existingLocalMembers.some((m) => m.id === safeUserKey)
+      ? existingLocalMembers.map((m) =>
+          m.id === safeUserKey
+            ? { ...m, username: identity.username, status: 'online', lastSeen: Date.now() }
+            : m
+        )
+      : [
+          ...existingLocalMembers,
+          { id: safeUserKey, uid: identity.uid, username: identity.username, status: 'online', lastSeen: Date.now() }
+        ].slice(0, MAX_ROOM_MEMBERS);
+    setLocalRoomMembers(exactRoomKey, updatedLocalMembers);
+    setRoomMembers(updatedLocalMembers);
+
+    // 1. Cross-Tab BroadcastChannel Engine (instant sync across browser tabs)
+    realtimeEngine.initRoom(exactRoomKey, safeUserKey, {
+      onMessage: async (envelope) => {
+        const plain = envelope?.encrypted
+          ? await decryptPayload(envelope.encrypted, exactRoomKey)
+          : envelope;
+        if (!plain) return;
+        setMessagesByRoom((prev) => {
+          const current = prev[activeRoom.id] || [];
+          if (current.some((m) => m.id === plain.id)) return prev;
+          const next = [...current, plain].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+          setLocalRoomMessages(exactRoomKey, next);
+          return { ...prev, [activeRoom.id]: next };
+        });
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.id === activeRoom.id
+              ? {
+                  ...r,
+                  lastPreview: plain.isCharacter
+                    ? `${plain.character} Animated character`
+                    : plain.text || (plain.file ? 'Attachment' : ''),
+                  lastTime: plain.time || r.lastTime
+                }
+              : r
+          )
+        );
+        if (soundEnabled) playNotificationSound();
+      },
+      onReact: ({ messageId, reactions }) => {
+        setMessagesByRoom((prev) => {
+          const next = (prev[activeRoom.id] || []).map((m) =>
+            m.id === messageId ? { ...m, reactions } : m
+          );
+          setLocalRoomMessages(exactRoomKey, next);
+          return { ...prev, [activeRoom.id]: next };
+        });
+      },
+      onDelete: ({ messageId }) => {
+        setMessagesByRoom((prev) => {
+          const next = (prev[activeRoom.id] || []).filter((m) => m.id !== messageId);
+          setLocalRoomMessages(exactRoomKey, next);
+          return { ...prev, [activeRoom.id]: next };
+        });
+      },
+      onClear: () => {
+        setLocalRoomMessages(exactRoomKey, []);
+        setMessagesByRoom((prev) => ({ ...prev, [activeRoom.id]: [] }));
+      },
+      onTyping: ({ id, username, isTyping, updatedAt }) => {
+        if (!id || id === safeUserKey) return;
+        setTypingMap((prev) => {
+          const next = { ...prev };
+          if (isTyping) {
+            next[id] = { username, isTyping: true, updatedAt: updatedAt || Date.now() };
+          } else {
+            delete next[id];
+          }
+          return next;
+        });
+      },
+      onPresence: (memberPayload) => {
+        if (!memberPayload?.id) return;
+        setRoomMembers((prev) => {
+          const exists = prev.some((m) => m.id === memberPayload.id);
+          const next = exists
+            ? prev.map((m) => (m.id === memberPayload.id ? { ...m, ...memberPayload } : m))
+            : [...prev, memberPayload].slice(0, MAX_ROOM_MEMBERS);
+          setLocalRoomMembers(exactRoomKey, next);
+          const peersOnline = next.some((m) => m.id !== safeUserKey && m.status === 'online');
+          setRoomPresenceMap((pm) => ({
+            ...pm,
+            [activeRoom.id]: { ...pm[activeRoom.id], anyPeerOnline: peersOnline }
+          }));
+          return next;
+        });
+      }
+    });
+
+    realtimeEngine.emit('PRESENCE_UPDATE', {
+      id: safeUserKey,
+      uid: identity.uid,
+      username: identity.username,
+      status: 'online',
+      lastSeen: Date.now()
+    });
+
+    // 2. Firebase RTDB Real-Time Sync
     const memberRef = ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`);
     const allMembersRef = ref(rtdb, `secret_rooms/${exactRoomKey}/members`);
     const typingRef = ref(rtdb, `secret_rooms/${exactRoomKey}/typing/${safeUserKey}`);
@@ -348,7 +434,6 @@ export default function App() {
     memberRefPath.current = memberRef;
     typingRefPath.current = typingRef;
 
-    // 1. Set Online Presence + OnDisconnect Offline with Last Seen
     set(memberRef, {
       id: safeUserKey,
       uid: identity.uid,
@@ -367,32 +452,20 @@ export default function App() {
       // ignore
     }
 
-    // 2. Listen to Room Members (Online & Offline + Last Seen)
     const unsubMembers = onValue(allMembersRef, (snapshot) => {
-      if (!snapshot.exists()) {
-        setRoomMembers([
-          {
-            id: safeUserKey,
-            username: identity.username,
-            status: 'online',
-            lastSeen: Date.now()
-          }
-        ]);
-        return;
-      }
-
+      if (!snapshot.exists()) return;
       const data = snapshot.val();
       const list = Object.keys(data).map((k) => ({
         id: k,
+        uid: data[k].uid || k,
         username: data[k].username || k,
         status: data[k].status || 'online',
         lastSeen: data[k].lastSeen || Date.now()
       }));
       setRoomMembers(list);
+      setLocalRoomMembers(exactRoomKey, list.slice(0, MAX_ROOM_MEMBERS));
 
-      const peersOnline = list.some(
-        (m) => m.id !== safeUserKey && m.status === 'online'
-      );
+      const peersOnline = list.some((m) => m.id !== safeUserKey && m.status === 'online');
       setRoomPresenceMap((prev) => ({
         ...prev,
         [activeRoom.id]: {
@@ -402,44 +475,28 @@ export default function App() {
       }));
     });
 
-    // 3. Listen to Live Typing Indicators
     const unsubTyping = onValue(allTypingRef, (snapshot) => {
       if (!snapshot.exists()) {
-        setTypingUsers([]);
-        setRoomPresenceMap((prev) => ({
-          ...prev,
-          [activeRoom.id]: {
-            ...prev[activeRoom.id],
-            typingLabel: ''
-          }
-        }));
+        setTypingMap({});
         return;
       }
-
       const data = snapshot.val();
       const now = Date.now();
-      const activeTypers = Object.keys(data)
-        .filter((k) => {
-          if (k === safeUserKey) return false;
-          const entry = data[k];
-          return entry?.isTyping && now - (entry.updatedAt || 0) < 5000;
-        })
-        .map((k) => data[k].username);
-
-      setTypingUsers(activeTypers);
-      setRoomPresenceMap((prev) => ({
-        ...prev,
-        [activeRoom.id]: {
-          ...prev[activeRoom.id],
-          typingLabel:
-            activeTypers.length > 0
-              ? `${activeTypers.map((u) => `@${u}`).join(', ')} is typing...`
-              : ''
+      const nextMap = {};
+      Object.keys(data).forEach((k) => {
+        if (k === safeUserKey) return;
+        const entry = data[k];
+        if (entry?.isTyping && now - (entry.updatedAt || 0) < 4000) {
+          nextMap[k] = {
+            username: entry.username,
+            isTyping: true,
+            updatedAt: entry.updatedAt || now
+          };
         }
-      }));
+      });
+      setTypingMap(nextMap);
     });
 
-    // 4. Listen & Decrypt Room Messages
     let cancelled = false;
     const unsubMessages = onValue(messagesRef, async (snapshot) => {
       if (!snapshot.exists()) return;
@@ -470,6 +527,7 @@ export default function App() {
         .filter(Boolean)
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 
+      setLocalRoomMessages(exactRoomKey, cleanList);
       setMessagesByRoom((prev) => ({
         ...prev,
         [activeRoom.id]: cleanList
@@ -498,6 +556,19 @@ export default function App() {
       unsubMembers();
       unsubTyping();
       unsubMessages();
+      realtimeEngine.emit('TYPING_STATE', {
+        id: safeUserKey,
+        username: identity.username,
+        isTyping: false
+      });
+      realtimeEngine.emit('PRESENCE_UPDATE', {
+        id: safeUserKey,
+        username: identity.username,
+        status: 'offline',
+        lastSeen: Date.now()
+      });
+      realtimeEngine.leave();
+      setTypingMap({});
       try {
         remove(typingRef);
         update(memberRef, { status: 'offline', lastSeen: Date.now() });
@@ -505,9 +576,8 @@ export default function App() {
         // ignore
       }
     };
-  }, [isWorkspaceUnlocked, activeRoom?.id, activeRoom?.name, identity]);
+  }, [isWorkspaceUnlocked, activeRoom?.id, activeRoom?.name, identity, soundEnabled]);
 
-  // Toggle Light/Dark Mode (2 modes only)
   const handleToggleTheme = () => {
     setThemeMode((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
@@ -542,55 +612,142 @@ export default function App() {
     showToast('Section colors reset');
   };
 
-  // Connect or create a shared room by exact roomName + optional personName
-  const handleConnectRoom = ({ roomName, personName }) => {
+  /**
+   * Connect / Enter Shared Room with STRICT MAX 2 PEOPLE LIMIT & Private Isolation.
+   * Returns true if joined, false if rejected (room full).
+   */
+  const handleConnectRoom = async ({ roomName, personName }) => {
     const cleanName = sanitizeRoomName(roomName);
-    if (!cleanName) return;
+    if (!cleanName || !identity) return false;
+    setRoomJoinError('');
 
-    const existing = rooms.find((r) => r.name === cleanName);
-    if (existing) {
-      if (personName) {
-        setRooms((prev) =>
-          prev.map((r) => (r.id === existing.id ? { ...r, person: personName } : r))
-        );
+    const exactRoomKey = getExactRoomKey(cleanName);
+    const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    // Merge members from Firebase RTDB (if reachable) and local registry
+    let membersList = getLocalRoomMembers(exactRoomKey);
+    try {
+      const snap = await get(ref(rtdb, `secret_rooms/${exactRoomKey}/members`));
+      if (snap.exists()) {
+        const data = snap.val();
+        membersList = Object.keys(data).map((k) => ({
+          id: k,
+          uid: data[k].uid || k,
+          username: data[k].username || k,
+          status: data[k].status || 'online',
+          lastSeen: data[k].lastSeen || Date.now()
+        }));
       }
-      setActiveRoomId(existing.id);
-      showToast(`Joined room #${cleanName}`);
-      return;
+    } catch {
+      // Offline / local fallback uses membersList from localStorage
     }
 
+    const isAlreadyMember = membersList.some(
+      (m) =>
+        m.id === safeUserKey ||
+        m.uid === identity.uid ||
+        String(m.username).toLowerCase() === String(identity.username).toLowerCase()
+    );
+
+    if (!isAlreadyMember && membersList.length >= MAX_ROOM_MEMBERS) {
+      const fullErr = `Room "${cleanName}" is FULL! Maximum ${MAX_ROOM_MEMBERS} people allowed per room.`;
+      setRoomJoinError(fullErr);
+      showToast(fullErr);
+      return false;
+    }
+
+    // Register self in room members (RTDB + localStorage)
+    const selfRecord = {
+      id: safeUserKey,
+      uid: identity.uid,
+      username: identity.username,
+      status: 'online',
+      lastSeen: Date.now()
+    };
+
+    const nextMembers = isAlreadyMember
+      ? membersList.map((m) => (m.id === safeUserKey || m.uid === identity.uid ? { ...m, ...selfRecord } : m))
+      : [...membersList, selfRecord];
+    setLocalRoomMembers(exactRoomKey, nextMembers);
+
+    try {
+      await set(ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`), selfRecord);
+    } catch {
+      // ignore offline
+    }
+
+    const existingInUserList = rooms.find((r) => r.id === exactRoomKey || r.name === cleanName);
+    if (existingInUserList) {
+      if (personName) {
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.id === existingInUserList.id ? { ...r, person: personName } : r
+          )
+        );
+      }
+      setActiveRoomId(existingInUserList.id);
+      showToast(`Entered room #${cleanName}`);
+      return true;
+    }
+
+    const otherPeer = nextMembers.find((m) => m.id !== safeUserKey);
+    const derivedPerson = personName || (otherPeer ? `@${otherPeer.username}` : '');
+
     const newRoom = {
-      id: getExactRoomKey(cleanName),
+      id: exactRoomKey,
       name: cleanName,
-      person: personName || '',
+      person: derivedPerson,
       initials: cleanName.slice(0, 2).toUpperCase(),
-      lastPreview: personName ? `Connected with ${personName}` : 'Shared room connected',
+      lastPreview: derivedPerson ? `Private room with ${derivedPerson}` : 'Private 2-person room',
       lastTime: formatTimeShort()
     };
 
     setRooms((prev) => [newRoom, ...prev]);
     setMessagesByRoom((prev) => ({
       ...prev,
-      [newRoom.id]: prev[newRoom.id] || []
+      [newRoom.id]: getLocalRoomMessages(exactRoomKey)
     }));
     setActiveRoomId(newRoom.id);
     showToast(`Connected to #${cleanName}`);
+    return true;
   };
 
-  // Typing Handlers (1800ms debounce handled in MessageInput)
+  // Typing Handlers (RTDB + BroadcastChannel)
   const handleTypingStart = useCallback(() => {
-    if (!typingRefPath.current || !identity?.username) return;
-    set(typingRefPath.current, {
+    if (!activeRoom || !identity?.username) return;
+    const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const now = Date.now();
+
+    realtimeEngine.emit('TYPING_STATE', {
+      id: safeUserKey,
       username: identity.username,
       isTyping: true,
-      updatedAt: Date.now()
-    }).catch(() => {});
-  }, [identity]);
+      updatedAt: now
+    });
+
+    if (typingRefPath.current) {
+      set(typingRefPath.current, {
+        username: identity.username,
+        isTyping: true,
+        updatedAt: now
+      }).catch(() => {});
+    }
+  }, [activeRoom?.id, identity]);
 
   const handleTypingStop = useCallback(() => {
-    if (!typingRefPath.current) return;
-    remove(typingRefPath.current).catch(() => {});
-  }, []);
+    if (!identity?.username) return;
+    const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    realtimeEngine.emit('TYPING_STATE', {
+      id: safeUserKey,
+      username: identity.username,
+      isTyping: false
+    });
+
+    if (typingRefPath.current) {
+      remove(typingRefPath.current).catch(() => {});
+    }
+  }, [identity]);
 
   // Send Encrypted Message or Animated Character
   const handleSendMessage = async ({ text, file, replyTo, isCharacter, character }) => {
@@ -600,6 +757,8 @@ export default function App() {
 
     const now = Date.now();
     const msgId = `msg_${now}_${Math.floor(Math.random() * 10000)}`;
+    const exactRoomKey = getExactRoomKey(activeRoom.name);
+
     const payload = {
       id: msgId,
       createdAt: now,
@@ -607,7 +766,6 @@ export default function App() {
       time: formatTimeShort(now),
       senderId: identity.uid,
       senderName: identity.username,
-      direction: 'idr',
       text: cleanText,
       file: file || null,
       replyTo: replyTo || null,
@@ -616,11 +774,13 @@ export default function App() {
       reactions: {}
     };
 
-    // Optimistic local state update
-    setMessagesByRoom((prev) => ({
-      ...prev,
-      [activeRoom.id]: [...(prev[activeRoom.id] || []), payload]
-    }));
+    // Update active state + local room store
+    setMessagesByRoom((prev) => {
+      const next = [...(prev[activeRoom.id] || []), payload];
+      setLocalRoomMessages(exactRoomKey, next);
+      return { ...prev, [activeRoom.id]: next };
+    });
+
     setRooms((prev) =>
       prev.map((r) =>
         r.id === activeRoom.id
@@ -637,10 +797,16 @@ export default function App() {
 
     if (soundEnabled) playNotificationSound();
 
-    // Encrypt before persisting to Firebase RTDB
+    // Encrypt payload before transport/persistence
+    const encrypted = await encryptPayload(payload, exactRoomKey);
+    realtimeEngine.emit('NEW_MESSAGE', {
+      id: msgId,
+      createdAt: now,
+      encrypted,
+      reactions: {}
+    });
+
     try {
-      const exactRoomKey = getExactRoomKey(activeRoom.name);
-      const encrypted = await encryptPayload(payload, exactRoomKey);
       const msgRef = ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${msgId}`);
       await set(msgRef, {
         id: msgId,
@@ -649,12 +815,13 @@ export default function App() {
         reactions: {}
       });
     } catch {
-      // Offline / demo local persistence continues smoothly
+      // Offline / local fallback already handled
     }
   };
 
   const handleReactMessage = async (messageId, emoji) => {
     if (!activeRoom || !identity) return;
+    const exactRoomKey = getExactRoomKey(activeRoom.name);
     const roomMsgs = messagesByRoom[activeRoom.id] || [];
     const target = roomMsgs.find((m) => m.id === messageId);
     if (!target) return;
@@ -676,15 +843,17 @@ export default function App() {
       delete updatedReactions[emoji];
     }
 
-    setMessagesByRoom((prev) => ({
-      ...prev,
-      [activeRoom.id]: (prev[activeRoom.id] || []).map((m) =>
+    setMessagesByRoom((prev) => {
+      const next = (prev[activeRoom.id] || []).map((m) =>
         m.id === messageId ? { ...m, reactions: updatedReactions } : m
-      )
-    }));
+      );
+      setLocalRoomMessages(exactRoomKey, next);
+      return { ...prev, [activeRoom.id]: next };
+    });
+
+    realtimeEngine.emit('REACT_MESSAGE', { messageId, reactions: updatedReactions });
 
     try {
-      const exactRoomKey = getExactRoomKey(activeRoom.name);
       await set(
         ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${messageId}/reactions`),
         updatedReactions
@@ -696,14 +865,17 @@ export default function App() {
 
   const handleDeleteMessage = async (messageId) => {
     if (!activeRoom || !messageId) return;
-    setMessagesByRoom((prev) => ({
-      ...prev,
-      [activeRoom.id]: (prev[activeRoom.id] || []).filter((m) => m.id !== messageId)
-    }));
+    const exactRoomKey = getExactRoomKey(activeRoom.name);
+
+    setMessagesByRoom((prev) => {
+      const next = (prev[activeRoom.id] || []).filter((m) => m.id !== messageId);
+      setLocalRoomMessages(exactRoomKey, next);
+      return { ...prev, [activeRoom.id]: next };
+    });
+    realtimeEngine.emit('DELETE_MESSAGE', { messageId });
     showToast('Message deleted');
 
     try {
-      const exactRoomKey = getExactRoomKey(activeRoom.name);
       await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages/${messageId}`));
     } catch {
       // ignore
@@ -712,6 +884,9 @@ export default function App() {
 
   const handleClearChat = async () => {
     if (!activeRoom) return;
+    const exactRoomKey = getExactRoomKey(activeRoom.name);
+
+    setLocalRoomMessages(exactRoomKey, []);
     setMessagesByRoom((prev) => ({
       ...prev,
       [activeRoom.id]: []
@@ -721,10 +896,10 @@ export default function App() {
         r.id === activeRoom.id ? { ...r, lastPreview: 'Chat cleared', lastTime: '' } : r
       )
     );
+    realtimeEngine.emit('CLEAR_CHAT', {});
     showToast(`Cleared messages in #${activeRoom.name}`);
 
     try {
-      const exactRoomKey = getExactRoomKey(activeRoom.name);
       await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages`));
     } catch {
       // ignore
@@ -732,21 +907,37 @@ export default function App() {
   };
 
   const handleDeleteChat = async () => {
-    if (!activeRoom || rooms.length <= 1) return;
+    if (!activeRoom || !identity) return;
     const deletedRoom = activeRoom;
+    const exactRoomKey = getExactRoomKey(deletedRoom.name);
+    const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+
     const remaining = rooms.filter((r) => r.id !== deletedRoom.id);
     setRooms(remaining);
-    setActiveRoomId(remaining[0].id);
+    setActiveRoomId(remaining.length > 0 ? remaining[0].id : null);
     setMessagesByRoom((prev) => {
       const copy = { ...prev };
       delete copy[deletedRoom.id];
       return copy;
     });
-    showToast(`Deleted room #${deletedRoom.name}`);
+
+    // Remove self from room members so room frees up / returns to blank default page
+    const updatedLocalMembers = getLocalRoomMembers(exactRoomKey).filter(
+      (m) => m.id !== safeUserKey && m.uid !== identity.uid
+    );
+    setLocalRoomMembers(exactRoomKey, updatedLocalMembers);
+    if (updatedLocalMembers.length === 0) {
+      setLocalRoomMessages(exactRoomKey, []);
+    }
+
+    showToast(`Left & removed room #${deletedRoom.name}`);
 
     try {
-      const exactRoomKey = getExactRoomKey(deletedRoom.name);
-      await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages`));
+      await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`));
+      await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/typing/${safeUserKey}`));
+      if (updatedLocalMembers.length === 0) {
+        await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages`));
+      }
     } catch {
       // ignore
     }
@@ -801,6 +992,7 @@ export default function App() {
             onCloseMobile={() => setMobileSidebarOpen(false)}
             onSelectRoom={(roomId) => {
               setActiveRoomId(roomId);
+              setRoomJoinError('');
               setUnreadCounts((prev) => ({ ...prev, [roomId]: 0 }));
             }}
             onConnectRoom={handleConnectRoom}
@@ -833,6 +1025,9 @@ export default function App() {
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onQuickReturn={handleQuickReturnAndLock}
             onOpenSettings={() => setShowSettingsDrawer(true)}
+            onConnectRoom={handleConnectRoom}
+            roomJoinError={roomJoinError}
+            onClearRoomJoinError={() => setRoomJoinError('')}
             onSendMessage={handleSendMessage}
             onTypingStart={handleTypingStart}
             onTypingStop={handleTypingStop}
@@ -873,7 +1068,7 @@ export default function App() {
             activeRoomName={activeRoom?.name || ''}
             onClearChat={handleClearChat}
             onDeleteChat={handleDeleteChat}
-            canDeleteRoom={rooms.length > 1}
+            canDeleteRoom={Boolean(activeRoom)}
             onToast={showToast}
           />
 

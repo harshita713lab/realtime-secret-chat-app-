@@ -324,26 +324,26 @@ export default function DsaNotesCover({ themeMode, onToggleTheme, onOpenStealthG
             </div>
           </div>
         </section>
-
-        {/* TOPIC 4: BACKTRACKING & BITMASK PRUNING */}
-        <section className="dsa-band dsa-band-4">
-          <div className="dsa-band-4-inner">
-            <div className="dsa-branch-tag">
-              <span className="branch-dot" style={{ background: '#dfae62' }} />
-              <span>Branch 04 · Combinatorial State Pruning</span>
-            </div>
-            <h2 className="dsa-topic-heading">
-              Bitmask Sets &amp; Branch-and-Bound Pruning
-            </h2>
-            <p className="dsa-topic-body" style={{ maxWidth: '42rem' }}>
-              Representing subsets of size <code className="inline-code-pill">N ≤ 20</code> as 32-bit integers reduces set union, intersection, and membership checks to single-cycle CPU bitwise operations (<code className="inline-code-pill">mask | (1 &lt;&lt; k)</code>).
-            </p>
-            <div style={{ paddingTop: '1rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.22em', opacity: 0.6 }}>
-              End of Folio IV · Press <kbd className="kbd-pill">Esc</kbd> anytime inside workspace to return here
-            </div>
-          </div>
-        </section>
       </div>
+
+      {/* TOPIC 4: BACKTRACKING & BITMASK PRUNING (Outside .tree-spine so center line ends at Branch 03) */}
+      <section className="dsa-band dsa-band-4">
+        <div className="dsa-band-4-inner">
+          <div className="dsa-branch-tag">
+            <span className="branch-dot" style={{ background: '#dfae62' }} />
+            <span>Branch 04 · Combinatorial State Pruning</span>
+          </div>
+          <h2 className="dsa-topic-heading">
+            Bitmask Sets &amp; Branch-and-Bound Pruning
+          </h2>
+          <p className="dsa-topic-body" style={{ maxWidth: '42rem' }}>
+            Representing subsets of size <code className="inline-code-pill">N ≤ 20</code> as 32-bit integers reduces set union, intersection, and membership checks to single-cycle CPU bitwise operations (<code className="inline-code-pill">mask | (1 &lt;&lt; k)</code>).
+          </p>
+          <div style={{ paddingTop: '1rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.22em', opacity: 0.6 }}>
+            End of Folio IV · Press <kbd className="kbd-pill">Esc</kbd> anytime inside workspace to return here
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

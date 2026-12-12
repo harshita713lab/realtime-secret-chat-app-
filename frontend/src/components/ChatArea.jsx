@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import ChatHeader from './ChatHeader';
 import MessageItem from './MessageItem';
 import MessageInput from './MessageInput';
-import { formatDateHeader } from '../utils/security';
+import { formatDateHeader, sanitizeRoomName, sanitizeHandle } from '../utils/security';
 
 const QUICK_REACTIONS = ['💜', '🔥', '🧠', '✅', '😂', '😮'];
 
@@ -22,6 +22,9 @@ export default function ChatArea({
   onOpenMobileSidebar,
   onQuickReturn,
   onOpenSettings,
+  onConnectRoom,
+  roomJoinError,
+  onClearRoomJoinError,
   onSendMessage,
   onTypingStart,
   onTypingStop,
@@ -41,9 +44,11 @@ export default function ChatArea({
   const panelRef = useRef(null);
 
   const [replyToMessage, setReplyToMessage] = useState(null);
-  const [menuState, setMenuState] = useState(null); // { message, left, top }
+  const [menuState, setMenuState] = useState(null);
+  const [blankRoomName, setBlankRoomName] = useState('');
+  const [blankPersonName, setBlankPersonName] = useState('');
+  const [joiningRoom, setJoiningRoom] = useState(false);
 
-  // Filter messages by search query
   const filteredMessages = messages.filter((msg) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
@@ -54,12 +59,10 @@ export default function ChatArea({
     );
   });
 
-  // Auto-scroll to bottom on new messages or typing changes
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, typingUsers.length, activeRoom?.id]);
 
-  // Close floating '^' menu on outside click or scroll
   useEffect(() => {
     if (!menuState) return;
     const close = () => setMenuState(null);
@@ -67,7 +70,7 @@ export default function ChatArea({
     return () => window.removeEventListener('click', close);
   }, [menuState]);
 
-  // Workspace Live Particle Engine (Stars, Bubbles, Petals/Leaves, Fireflies, Aqua Blush)
+  // Workspace Live Particle Engine
   useEffect(() => {
     const canvas = particleCanvasRef.current;
     const panel = panelRef.current;
@@ -143,9 +146,15 @@ export default function ChatArea({
             ctx.fill();
           } else if (particleMode === 'fireflies') {
             const glow = 0.3 + 0.65 * Math.abs(Math.sin(p.phase * 1.3));
-            const color = p.tint === 'aqua' ? `rgba(94, 234, 212, ${glow})` : `rgba(250, 204, 21, ${glow})`;
+            const color =
+              p.tint === 'aqua'
+                ? `rgba(94, 234, 212, ${glow})`
+                : `rgba(250, 204, 21, ${glow})`;
             ctx.fillStyle = color;
-            ctx.shadowColor = p.tint === 'aqua' ? 'rgba(94, 234, 212, 0.85)' : 'rgba(250, 204, 21, 0.8)';
+            ctx.shadowColor =
+              p.tint === 'aqua'
+                ? 'rgba(94, 234, 212, 0.85)'
+                : 'rgba(250, 204, 21, 0.8)';
             ctx.shadowBlur = 10;
             ctx.beginPath();
             ctx.arc(p.x, p.y, p.size * 0.55, 0, Math.PI * 2);
@@ -203,7 +212,23 @@ export default function ChatArea({
     setMenuState(null);
   };
 
-  // Render messages grouped under WhatsApp-style date headers
+  const handleBlankRoomJoin = async (e) => {
+    e.preventDefault();
+    const cleanRoom = sanitizeRoomName(blankRoomName);
+    if (!cleanRoom) return;
+    const cleanPerson = blankPersonName.trim()
+      ? `@${sanitizeHandle(blankPersonName) || blankPersonName.trim().replace(/^@+/, '')}`
+      : '';
+
+    setJoiningRoom(true);
+    const joined = await onConnectRoom({ roomName: cleanRoom, personName: cleanPerson });
+    setJoiningRoom(false);
+    if (joined) {
+      setBlankRoomName('');
+      setBlankPersonName('');
+    }
+  };
+
   let lastDateHeader = null;
 
   return (
@@ -248,135 +273,266 @@ export default function ChatArea({
         customBgStyle={customHeaderBg}
       />
 
-      {/* Scrollable Messages Stream */}
-      <div className="messages-scroll-container">
-        {filteredMessages.length === 0 ? (
-          <div
+      {/* BLANK DEFAULT PAGE WHEN NO ROOM IS ENTERED */}
+      {!activeRoom ? (
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 5,
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1.5rem'
+          }}
+        >
+          <form
+            onSubmit={handleBlankRoomJoin}
             style={{
-              flex: 1,
+              width: '100%',
+              maxWidth: '25rem',
+              padding: '1.75rem',
+              borderRadius: '1.5rem',
+              background: 'var(--chat-input-bg)',
+              border: '1px solid var(--chat-border)',
+              boxShadow: '0 20px 50px -15px rgba(10, 14, 28, 0.35)',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '0.84rem',
-              opacity: 0.65,
-              textAlign: 'center'
+              flexDirection: 'column',
+              gap: '0.95rem'
             }}
           >
-            {searchQuery
-              ? 'No messages match your search.'
-              : 'Shared room is quiet. Send a note or animated character below.'}
-          </div>
-        ) : (
-          filteredMessages.map((msg) => {
-            const dateLabel =
-              msg.dateLabel || formatDateHeader(msg.createdAt || Date.now());
-            const showDateHeader = dateLabel !== lastDateHeader;
-            if (showDateHeader) lastDateHeader = dateLabel;
-
-            return (
-              <React.Fragment key={msg.id}>
-                {showDateHeader && (
-                  <div className="date-header-row">
-                    <span className="date-header-pill">{dateLabel}</span>
-                  </div>
-                )}
-                <MessageItem
-                  message={msg}
-                  currentUser={currentUser}
-                  isMenuOpenForMsg={menuState?.message?.id === msg.id}
-                  onOpenMenu={handleOpenBubbleMenu}
-                  onReact={onReactMessage}
-                  onImageClick={onImageClick}
-                />
-              </React.Fragment>
-            );
-          })
-        )}
-
-        {/* Live Typing Indicator Pill inside Chat Stream */}
-        {typingUsers.length > 0 && (
-          <div className="typing-indicator-strip">
-            <div className="typing-dots">
-              <span className="typing-dot" />
-              <span className="typing-dot" />
-              <span className="typing-dot" />
+            <div>
+              <div
+                style={{
+                  fontFamily: 'var(--font-code)',
+                  fontSize: '0.68rem',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.12em',
+                  color: '#5eead4',
+                  marginBottom: '0.3rem'
+                }}
+              >
+                Blank Private Workspace · Max 2 People
+              </div>
+              <h3 className="font-editorial" style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700 }}>
+                Enter Room Name
+              </h3>
+              <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', opacity: 0.72, lineHeight: 1.5 }}>
+                Only the 2 people who enter the exact same room name share its chats. Other users see this blank page.
+              </p>
             </div>
-            <span>
-              {typingUsers.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ')}{' '}
-              {typingUsers.length === 1 ? 'is' : 'are'} typing...
-            </span>
+
+            {roomJoinError && (
+              <div
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '0.85rem',
+                  background: 'rgba(244, 63, 94, 0.14)',
+                  border: '1px solid rgba(251, 113, 133, 0.5)',
+                  color: '#fb7185',
+                  fontSize: '0.76rem',
+                  lineHeight: 1.45
+                }}
+              >
+                {roomJoinError}
+              </div>
+            )}
+
+            <div className="gate-field">
+              <label className="gate-label">Exact Room Name</label>
+              <input
+                type="text"
+                className="gate-input"
+                placeholder="e.g. study-secret-22"
+                value={blankRoomName}
+                onChange={(e) => {
+                  setBlankRoomName(e.target.value);
+                  onClearRoomJoinError?.();
+                }}
+                required
+                autoFocus
+              />
+            </div>
+
+            <div className="gate-field">
+              <label className="gate-label">Person @username (Optional)</label>
+              <input
+                type="text"
+                className="gate-input"
+                placeholder="e.g. @aanya"
+                value={blankPersonName}
+                onChange={(e) => setBlankPersonName(e.target.value)}
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="gate-primary-btn"
+              disabled={!blankRoomName.trim() || joiningRoom}
+            >
+              {joiningRoom ? 'Checking 2-Person Room...' : 'Enter Shared Room'}
+            </button>
+          </form>
+        </div>
+      ) : (
+        <>
+          {/* Scrollable Messages Stream */}
+          <div className="messages-scroll-container">
+            {roomJoinError && (
+              <div
+                style={{
+                  padding: '0.65rem 0.9rem',
+                  borderRadius: '0.85rem',
+                  background: 'rgba(244, 63, 94, 0.14)',
+                  border: '1px solid rgba(251, 113, 133, 0.5)',
+                  color: '#fb7185',
+                  fontSize: '0.76rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem'
+                }}
+              >
+                <span>{roomJoinError}</span>
+                <button
+                  type="button"
+                  onClick={onClearRoomJoinError}
+                  style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {filteredMessages.length === 0 ? (
+              <div
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '0.84rem',
+                  opacity: 0.65,
+                  textAlign: 'center'
+                }}
+              >
+                {searchQuery
+                  ? 'No messages match your search.'
+                  : 'Connected to empty private room. Share the exact room name with 1 other person (max 2).'}
+              </div>
+            ) : (
+              filteredMessages.map((msg) => {
+                const dateLabel =
+                  msg.dateLabel || formatDateHeader(msg.createdAt || Date.now());
+                const showDateHeader = dateLabel !== lastDateHeader;
+                if (showDateHeader) lastDateHeader = dateLabel;
+
+                return (
+                  <React.Fragment key={msg.id}>
+                    {showDateHeader && (
+                      <div className="date-header-row">
+                        <span className="date-header-pill">{dateLabel}</span>
+                      </div>
+                    )}
+                    <MessageItem
+                      message={msg}
+                      currentUser={currentUser}
+                      isMenuOpenForMsg={menuState?.message?.id === msg.id}
+                      onOpenMenu={handleOpenBubbleMenu}
+                      onReact={onReactMessage}
+                      onImageClick={onImageClick}
+                    />
+                  </React.Fragment>
+                );
+              })
+            )}
+
+            {/* Live Typing Indicator Pill inside Chat Stream */}
+            {typingUsers.length > 0 && (
+              <div className="typing-indicator-strip">
+                <div className="typing-dots">
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                </div>
+                <span>
+                  {typingUsers.map((u) => (u.startsWith('@') ? u : `@${u}`)).join(', ')}{' '}
+                  {typingUsers.length === 1 ? 'is' : 'are'} typing...
+                </span>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
           </div>
-        )}
 
-        <div ref={messagesEndRef} />
-      </div>
+          {/* Floating '^' Bubble Action Menu */}
+          {menuState && (
+            <div
+              className="bubble-action-menu"
+              style={{ left: `${menuState.left}px`, top: `${menuState.top}px` }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bubble-react-bar">
+                {QUICK_REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className="bubble-react-btn"
+                    onClick={() => {
+                      onReactMessage(menuState.message.id, emoji);
+                      setMenuState(null);
+                    }}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
 
-      {/* Floating '^' Bubble Action Menu */}
-      {menuState && (
-        <div
-          className="bubble-action-menu"
-          style={{ left: `${menuState.left}px`, top: `${menuState.top}px` }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="bubble-react-bar">
-            {QUICK_REACTIONS.map((emoji) => (
               <button
-                key={emoji}
                 type="button"
-                className="bubble-react-btn"
+                className="bubble-menu-item"
                 onClick={() => {
-                  onReactMessage(menuState.message.id, emoji);
+                  setReplyToMessage(menuState.message);
                   setMenuState(null);
                 }}
               >
-                {emoji}
+                <span>Reply</span>
+                <span style={{ opacity: 0.55 }}>↩</span>
               </button>
-            ))}
-          </div>
 
-          <button
-            type="button"
-            className="bubble-menu-item"
-            onClick={() => {
-              setReplyToMessage(menuState.message);
-              setMenuState(null);
-            }}
-          >
-            <span>Reply</span>
-            <span style={{ opacity: 0.55 }}>↩</span>
-          </button>
+              <button
+                type="button"
+                className="bubble-menu-item"
+                onClick={() => handleCopyMessage(menuState.message)}
+              >
+                <span>Copy</span>
+                <span style={{ opacity: 0.55 }}>⎘</span>
+              </button>
 
-          <button
-            type="button"
-            className="bubble-menu-item"
-            onClick={() => handleCopyMessage(menuState.message)}
-          >
-            <span>Copy</span>
-            <span style={{ opacity: 0.55 }}>⎘</span>
-          </button>
+              <button
+                type="button"
+                className="bubble-menu-item danger"
+                onClick={() => {
+                  onDeleteMessage(menuState.message.id);
+                  setMenuState(null);
+                }}
+              >
+                <span>Delete</span>
+                <span style={{ opacity: 0.65 }}>⌫</span>
+              </button>
+            </div>
+          )}
 
-          <button
-            type="button"
-            className="bubble-menu-item danger"
-            onClick={() => {
-              onDeleteMessage(menuState.message.id);
-              setMenuState(null);
-            }}
-          >
-            <span>Delete</span>
-            <span style={{ opacity: 0.65 }}>⌫</span>
-          </button>
-        </div>
+          {/* Fixed Bottom Composer */}
+          <MessageInput
+            replyToMessage={replyToMessage}
+            onCancelReply={() => setReplyToMessage(null)}
+            onSendMessage={onSendMessage}
+            onTypingStart={onTypingStart}
+            onTypingStop={onTypingStop}
+          />
+        </>
       )}
-
-      {/* Fixed Bottom Composer */}
-      <MessageInput
-        replyToMessage={replyToMessage}
-        onCancelReply={() => setReplyToMessage(null)}
-        onSendMessage={onSendMessage}
-        onTypingStart={onTypingStart}
-        onTypingStop={onTypingStop}
-      />
     </section>
   );
 }
