@@ -3,6 +3,7 @@ import {
   auth,
   googleProvider,
   signInWithPopup,
+  signInAnonymously,
   rtdb,
   ref,
   get,
@@ -226,6 +227,15 @@ export default function StealthGateModal({
     if (!canProceedStep1) return;
     setBusy(true);
     try {
+      // Ensure Firebase Auth session exists for RTDB rules even on email-only identity
+      if (auth && !auth.currentUser) {
+        try {
+          await signInAnonymously(auth);
+        } catch {
+          // Proceed cleanly if anonymous auth is disabled in console
+        }
+      }
+
       // Reserve @username in RTDB and local registry
       try {
         const handleRef = ref(rtdb, `usernames/${cleanHandle}`);

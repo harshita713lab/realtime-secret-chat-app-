@@ -97,7 +97,9 @@ export default function ChatHeader({
 
               <div style={{ minWidth: 0 }}>
                 <div className="header-title-row">
-                  <h2 className="header-room-title">{activeRoom.name}</h2>
+                  <h2 className="header-room-title" style={{ whiteSpace: 'pre' }}>
+                    {activeRoom.name.trim() === '' ? `[Space ×${activeRoom.name.length}]` : activeRoom.name}
+                  </h2>
                   {activeRoom.person && (
                     <span className="header-person-pill">with {activeRoom.person}</span>
                   )}

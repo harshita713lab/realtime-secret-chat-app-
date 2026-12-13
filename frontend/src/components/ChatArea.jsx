@@ -341,11 +341,11 @@ export default function ChatArea({
             )}
 
             <div className="gate-field">
-              <label className="gate-label">Exact Room Name</label>
+              <label className="gate-label">Exact Room Name (Case &amp; Spaces Matter)</label>
               <input
                 type="text"
                 className="gate-input"
-                placeholder="e.g. study-secret-22"
+                placeholder="e.g. Room 1, study_22, or even a single space"
                 value={blankRoomName}
                 onChange={(e) => {
                   setBlankRoomName(e.target.value);
@@ -370,7 +370,7 @@ export default function ChatArea({
             <button
               type="submit"
               className="gate-primary-btn"
-              disabled={!blankRoomName.trim() || joiningRoom}
+              disabled={blankRoomName.length === 0 || joiningRoom}
             >
               {joiningRoom ? 'Checking 2-Person Room...' : 'Enter Shared Room'}
             </button>

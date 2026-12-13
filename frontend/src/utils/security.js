@@ -22,10 +22,10 @@ export function sanitizeHandle(value = '') {
 }
 
 export function sanitizeRoomName(value = '') {
+  // Preserve exact spaces (including single space " "), casing, numbers, and symbols
   return String(value)
     .replace(/[\u0000-\u001F\u007F<>]/g, '')
-    .trim()
-    .slice(0, 48);
+    .slice(0, 64);
 }
 
 /**

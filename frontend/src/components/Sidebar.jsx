@@ -23,7 +23,7 @@ export default function Sidebar({
   const handleConnectSubmit = async (e) => {
     e.preventDefault();
     const cleanRoom = sanitizeRoomName(roomInput);
-    if (!cleanRoom) return;
+    if (cleanRoom.length === 0) return;
     const cleanPerson = personInput.trim() ? `@${sanitizeHandle(personInput) || personInput.trim().replace(/^@+/, '')}` : '';
     const joined = await onConnectRoom({ roomName: cleanRoom, personName: cleanPerson });
     if (joined) {
@@ -175,12 +175,12 @@ export default function Sidebar({
                       style={{
                         fontWeight: 600,
                         fontSize: '0.84rem',
-                        whiteSpace: 'nowrap',
+                        whiteSpace: 'pre',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis'
                       }}
                     >
-                      {room.name}
+                      {room.name.trim() === '' ? `[Space ×${room.name.length}]` : room.name}
                     </span>
                     <span
                       style={{

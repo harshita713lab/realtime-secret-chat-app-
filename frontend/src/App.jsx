@@ -499,7 +499,16 @@ export default function App() {
 
     let cancelled = false;
     const unsubMessages = onValue(messagesRef, async (snapshot) => {
-      if (!snapshot.exists()) return;
+      if (!snapshot.exists()) {
+        if (!cancelled) {
+          setLocalRoomMessages(exactRoomKey, []);
+          setMessagesByRoom((prev) => ({
+            ...prev,
+            [activeRoom.id]: []
+          }));
+        }
+        return;
+      }
       const data = snapshot.val();
       const keys = Object.keys(data);
 
@@ -618,7 +627,7 @@ export default function App() {
    */
   const handleConnectRoom = async ({ roomName, personName }) => {
     const cleanName = sanitizeRoomName(roomName);
-    if (!cleanName || !identity) return false;
+    if (cleanName.length === 0 || !identity) return false;
     setRoomJoinError('');
 
     const exactRoomKey = getExactRoomKey(cleanName);
@@ -692,12 +701,13 @@ export default function App() {
 
     const otherPeer = nextMembers.find((m) => m.id !== safeUserKey);
     const derivedPerson = personName || (otherPeer ? `@${otherPeer.username}` : '');
+    const trimmedForInitials = cleanName.trim();
 
     const newRoom = {
       id: exactRoomKey,
       name: cleanName,
       person: derivedPerson,
-      initials: cleanName.slice(0, 2).toUpperCase(),
+      initials: trimmedForInitials ? trimmedForInitials.slice(0, 2).toUpperCase() : '␣',
       lastPreview: derivedPerson ? `Private room with ${derivedPerson}` : 'Private 2-person room',
       lastTime: formatTimeShort()
     };
