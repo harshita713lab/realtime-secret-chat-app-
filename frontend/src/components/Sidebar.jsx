@@ -7,6 +7,8 @@ export default function Sidebar({
   activeRoomId,
   roomPresenceMap = {},
   unreadCounts = {},
+  roomJoinError = '',
+  onClearRoomJoinError,
   themeMode,
   customBgStyle,
   mobileOpen,
@@ -102,9 +104,12 @@ export default function Sidebar({
         <input
           type="text"
           className="compact-input"
-          placeholder="Room name (e.g. dp-grinders)"
+          placeholder="Exact room name (spaces/case match)"
           value={roomInput}
-          onChange={(e) => setRoomInput(e.target.value)}
+          onChange={(e) => {
+            setRoomInput(e.target.value);
+            onClearRoomJoinError?.();
+          }}
         />
 
         <div style={{ display: 'flex', gap: '0.45rem' }}>
@@ -119,6 +124,22 @@ export default function Sidebar({
             Connect
           </button>
         </div>
+
+        {roomJoinError && (
+          <div
+            style={{
+              padding: '0.5rem 0.65rem',
+              borderRadius: '0.7rem',
+              background: 'rgba(244, 63, 94, 0.14)',
+              border: '1px solid rgba(251, 113, 133, 0.5)',
+              color: '#fb7185',
+              fontSize: '0.72rem',
+              lineHeight: 1.4
+            }}
+          >
+            {roomJoinError}
+          </div>
+        )}
       </form>
 
       {/* Connected Rooms Header */}

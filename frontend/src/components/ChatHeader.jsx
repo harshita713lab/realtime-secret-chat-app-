@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Volume2, VolumeX, Users, X } from 'lucide-react';
+import { ArrowLeft, Search, Volume2, VolumeX, Users, X } from 'lucide-react';
 import { formatLastSeen } from '../utils/security';
 
 export default function ChatHeader({
@@ -14,6 +14,7 @@ export default function ChatHeader({
   showMembersPanel,
   onToggleMembersPanel,
   onOpenMobileSidebar,
+  onBackToRooms,
   onQuickReturn,
   onOpenSettings,
   customBgStyle
@@ -73,6 +74,15 @@ export default function ChatHeader({
         style={customBgStyle ? { background: customBgStyle } : undefined}
       >
         <div className="header-left">
+          <button
+            type="button"
+            className="mobile-back-btn"
+            onClick={onBackToRooms || onOpenMobileSidebar}
+            title="Back to Rooms List"
+          >
+            <ArrowLeft size={17} />
+          </button>
+
           <button
             type="button"
             className="mobile-menu-btn"

@@ -20,6 +20,7 @@ export default function ChatArea({
   showMembersPanel,
   onToggleMembersPanel,
   onOpenMobileSidebar,
+  onBackToRooms,
   onQuickReturn,
   onOpenSettings,
   onConnectRoom,
@@ -62,6 +63,17 @@ export default function ChatArea({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, typingUsers.length, activeRoom?.id]);
+
+  // Keep latest message visible when mobile keyboard resizes visualViewport
+  useEffect(() => {
+    const onVvResize = () => {
+      setTimeout(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      }, 60);
+    };
+    window.visualViewport?.addEventListener('resize', onVvResize);
+    return () => window.visualViewport?.removeEventListener('resize', onVvResize);
+  }, []);
 
   useEffect(() => {
     if (!menuState) return;
@@ -269,6 +281,7 @@ export default function ChatArea({
         showMembersPanel={showMembersPanel}
         onToggleMembersPanel={onToggleMembersPanel}
         onOpenMobileSidebar={onOpenMobileSidebar}
+        onBackToRooms={onBackToRooms}
         onQuickReturn={onQuickReturn}
         onOpenSettings={onOpenSettings}
         customBgStyle={customHeaderBg}

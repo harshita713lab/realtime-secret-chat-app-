@@ -140,6 +140,7 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [mobileView, setMobileView] = useState('rooms'); // WhatsApp mobile flow: 'rooms' list first -> 'chat'
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showMembersPanel, setShowMembersPanel] = useState(false);
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
@@ -245,6 +246,30 @@ export default function App() {
     setTypingMap({});
     setTypingUsers([]);
   }, [identity]);
+
+  // Lock workspace shell height to visualViewport so mobile keyboard never pushes header off-screen
+  useEffect(() => {
+    if (!isWorkspaceUnlocked) return;
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        document.documentElement.style.setProperty('--app-viewport-height', `${vv.height}px`);
+        document.documentElement.style.setProperty('--app-viewport-top', `${vv.offsetTop}px`);
+        window.scrollTo(0, 0);
+      }
+    };
+    syncViewport();
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    window.visualViewport?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+      window.visualViewport?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      document.documentElement.style.removeProperty('--app-viewport-height');
+      document.documentElement.style.removeProperty('--app-viewport-top');
+    };
+  }, [isWorkspaceUnlocked]);
 
   // Global Escape key handler
   useEffect(() => {
@@ -695,6 +720,7 @@ export default function App() {
         );
       }
       setActiveRoomId(existingInUserList.id);
+      setMobileView('chat');
       showToast(`Entered room #${cleanName}`);
       return true;
     }
@@ -718,6 +744,7 @@ export default function App() {
       [newRoom.id]: getLocalRoomMessages(exactRoomKey)
     }));
     setActiveRoomId(newRoom.id);
+    setMobileView('chat');
     showToast(`Connected to #${cleanName}`);
     return true;
   };
@@ -925,6 +952,7 @@ export default function App() {
     const remaining = rooms.filter((r) => r.id !== deletedRoom.id);
     setRooms(remaining);
     setActiveRoomId(remaining.length > 0 ? remaining[0].id : null);
+    setMobileView('rooms');
     setMessagesByRoom((prev) => {
       const copy = { ...prev };
       delete copy[deletedRoom.id];
@@ -984,18 +1012,21 @@ export default function App() {
             onUnlocked={(unlockedIdentity) => {
               setIdentity(unlockedIdentity);
               setIsGateOpen(false);
+              setMobileView('rooms');
               setIsWorkspaceUnlocked(true);
             }}
           />
         </>
       ) : (
-        <div className="workspace-shell">
+        <div className={`workspace-shell ${mobileView === 'rooms' ? 'mobile-rooms-view' : 'mobile-chat-view'}`}>
           <Sidebar
             currentUser={identity}
             rooms={rooms}
             activeRoomId={activeRoom?.id}
             roomPresenceMap={roomPresenceMap}
             unreadCounts={unreadCounts}
+            roomJoinError={roomJoinError}
+            onClearRoomJoinError={() => setRoomJoinError('')}
             themeMode={themeMode}
             customBgStyle={activeSectionStyle.sidebar}
             mobileOpen={mobileSidebarOpen}
@@ -1003,6 +1034,7 @@ export default function App() {
             onSelectRoom={(roomId) => {
               setActiveRoomId(roomId);
               setRoomJoinError('');
+              setMobileView('chat');
               setUnreadCounts((prev) => ({ ...prev, [roomId]: 0 }));
             }}
             onConnectRoom={handleConnectRoom}
@@ -1033,6 +1065,7 @@ export default function App() {
             showMembersPanel={showMembersPanel}
             onToggleMembersPanel={() => setShowMembersPanel((prev) => !prev)}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            onBackToRooms={() => setMobileView('rooms')}
             onQuickReturn={handleQuickReturnAndLock}
             onOpenSettings={() => setShowSettingsDrawer(true)}
             onConnectRoom={handleConnectRoom}

@@ -1,89 +1,111 @@
 /**
  * ============================================================================
- * MASTER ARCHITECTURE & ANTI-REGRESSION PLAN: STEALTH DSA NOTEBOOK + CHAT APP
+ * MASTER ARCHITECTURE & ANTI-REGRESSION PLAN: CODEX & COMPLEXITY (v2.0.0)
+ * STEALTH DSA MONOGRAPH + PRIVATE 2-PERSON REALTIME CHAT WORKSPACE
  * ============================================================================
- * Purpose: Single source of truth for UI layout, theme rules, presence/typing,
- * messaging mechanics, security, and strict guardrails so AI tools do not
- * break or overwrite existing features.
+ * Purpose: Single source of truth for UI layout, visual identity, theme rules,
+ * mobile visualViewport keyboard locking, WhatsApp-style rooms-first flow,
+ * exact room matching (case + spaces), 2-person cap, presence/typing,
+ * security, and strict guardrails so AI tools never break existing features.
  * ============================================================================
  */
 
 export const CHAT_APP_MASTER_PLAN = {
-  projectName: "StealthDSANotebookChat",
-  version: "1.0.0",
+  projectName: "CodexComplexityStealthChat",
+  version: "2.0.0",
 
   /**
    * 1. ANTI-REGRESSION GUARDRAILS (AI MUST NEVER BREAK THESE)
    */
   strictGuardrails: {
-    neverChangeThemeCount: "Only 'light' and 'dark' modes exist. Never add separate warm/cool toggles or harsh #000000 / #FFFFFF surfaces.",
-    neverAddCardClutterBelowHero: "DSA sections below hero must stay card-free: open color-washed bands, alternating visual + summary rows, and connected SVG tree chain.",
-    neverShowInlineMessageButtonsByDefault: "Never render permanent Reply/Copy/Delete buttons on chat bubbles. Show '^' only on hover (desktop) or long-press/hold (mobile).",
-    neverLeakStealthIdentity: "Keep browser title and favicon disguised as DSA notes. Never show unread chat badges in document.title.",
-    preserveExistingFeaturesOnEdit: "When adding or updating a feature, keep all unrelated UI elements, state keys, settings categories, and animations intact."
+    neverChangeThemeCount:
+      "Only 'light' and 'dark' modes exist. Never add separate warm/cool toggles or harsh #000000 / #FFFFFF surfaces.",
+    neverAddCardClutterBelowHero:
+      "DSA sections below hero must stay card-free: open color-washed bands, alternating visual + summary rows, and connected SVG tree spine ending strictly at Branch 03 (Branch 04 has no center spine line).",
+    neverShowInlineMessageButtonsByDefault:
+      "Never render permanent Reply/Copy/Delete buttons on chat bubbles. Show '^' only on hover (desktop) or tap / press-and-hold (mobile).",
+    neverLeakStealthIdentity:
+      "Keep browser title, SEO meta tags, and favicon disguised as an Algorithmic DSA Monograph. Never show unread chat badges in document.title.",
+    neverPreSeedDemoChats:
+      "Start with a blank default workspace (zero pre-seeded rooms or fake messages). Rooms and chats are strictly isolated per user and 2-person room membership.",
+    preserveExistingFeaturesOnEdit:
+      "When adding or updating a feature, keep all unrelated UI elements, state keys, settings categories, and animations intact."
   },
 
   /**
-   * 2. FRONT PAGE: STEALTH DSA NOTEBOOK (100vw x 100vh HERO + TREE NOTES)
+   * 2. FRONT PAGE: STEALTH DSA MONOGRAPH (100% x 100dvh HERO + TREE NOTES)
    */
   frontPage: {
     hero: {
-      viewport: "100vw x 100vh full-screen cover",
+      viewport: "100% width x 100dvh full-screen cover (viewport-fit=cover)",
       elements: [
-        "Atmospheric background visual blending with active light/dark palette",
-        "Large animated heading with Sinitta-style swash drop-cap and Bladge-style vintage calligraphic script",
-        "Short editorial summary line",
-        "Single subtle entry button to open 2-step PIN / chat workspace"
+        "Atmospheric radial background blending lavender, aqua-blush, and gold with subtle canvas particles",
+        "Readable vintage editorial heading: Cinzel Decorative drop-cap + bold italic Cormorant Garamond ('Algorithmic Compendium')",
+        "Short Playfair Display italic summary line",
+        "Single subtle entry button ('Open Study Margin') to launch the 2-step PIN / workspace gate"
       ]
     },
     dsaSections: {
       layoutStyle: "Open color-washed partitions (no boxed cards)",
       structure: [
-        "Alternating left/right visual diagram + concise note rows",
-        "Connected vertical/branching SVG tree chain linking topics"
+        "Branch 01–03: Alternating left/right SVG visual diagram + Sinitta drop-cap note rows inside .tree-spine",
+        "Branch 04: Bitmask Sets & Branch-and-Bound Pruning placed outside .tree-spine (no center vertical line cutting through text)"
       ]
     },
     quickEscape: {
       buttonLabel: "Notes (Esc)",
       keyboardShortcut: "Escape",
       onTrigger: [
-        "Immediately hide chat workspace and return to DSA notes view",
-        "Lock sensitive chat session state so re-entry requires PIN verification"
+        "Immediately hide chat workspace and return to DSA monograph view",
+        "Update user presence to 'offline' with lastSeen and clear typing status",
+        "Lock sensitive chat session state so re-entry requires 4-digit PIN verification"
       ]
     }
   },
 
   /**
-   * 3. IDENTITY, 2-STEP PIN GATE & SHARED ROOMS
+   * 3. IDENTITY, 2-STEP PIN GATE, EXACT ROOM MATCHING & 2-PERSON CAP
    */
   identityAndRooms: {
     step1_AccountAndHandle: {
-      uniqueIdSource: "Derived from authenticated Google account or Email",
-      usernameRule: "Custom @username required; check uniqueness before saving and reject already-taken handles"
+      uniqueIdSource:
+        "Derived from authenticated Google account or deterministic Email UID (with background anonymous Firebase Auth session for RTDB rules)",
+      usernameRule:
+        "Custom @username (3-16 lowercase alphanumeric/underscore) required; verify uniqueness against Firebase RTDB & reserved handles and reject already-taken handles"
     },
     step2_PinGate: {
       pinLength: 4,
-      behavior: "Set 4-digit PIN on first setup; verify 4-digit PIN before opening chat workspace or after lock/escape"
+      hashing: "SHA-256 hashed per UID via Web Crypto API",
+      behavior:
+        "Set 4-digit PIN on first setup; verify 4-digit PIN before opening chat workspace or after Esc / idle lock"
     },
-    sharedRooms: {
-      sidebarList: "Show connected rooms/chats with status dot, last preview, and timestamp",
-      joinRule: "Match users by exact roomName and optional memberName (@username or display label)"
+    exactSharedRooms: {
+      blankDefaultState:
+        "Users with no joined rooms see a clean blank workspace with an 'Enter Room Name' form; rooms are scoped per user UID so unjoined users never see others' rooms or chats",
+      exactMatchRule:
+        "Preserve EVERY character without trimming: lowercase, uppercase, numbers, symbols, and spaces (including single space ' ' or multiple spaces '  ') encoded via UTF-8 Base64 getExactRoomKey()",
+      maxCapacity:
+        "Strict maximum 2 unique members per room; a 3rd user entering the same room name is rejected with a full-room error and stays on the blank default view",
+      whatsappMobileFlow:
+        "On mobile (<=768px), workspace opens on the Rooms List ('mobile-rooms-view') first so users see all created/joined rooms, then tap a room to enter 'mobile-chat-view' with a Back arrow to return"
     }
   },
 
   /**
-   * 4. THEME SYSTEM (LIGHT & DARK ONLY + MULTI-SECTION COLORS)
+   * 4. THEME SYSTEM (LIGHT & DARK ONLY + AQUA BLUSH + MULTI-SECTION COLORS)
    */
   themeSystem: {
     allowedModes: ["light", "dark"],
+    aquaBlushAccents:
+      "Soft aqua (#2dd4bf, #5eead4, #67e8f9) and blush (#f472b6, #f9a8d4) woven into hero glows, tree spine, online dots, typing dots, and swatches",
     lightMode: {
-      vibe: "Soft warm-cool balance using very light sky-blue and pastel purple gradients with subtle particles"
+      vibe: "Soft warm-cool balance using ultra-soft sky-blue, pastel purple, ivory, and aqua-blush mist gradients"
     },
     darkMode: {
-      vibe: "Comfortable dark-blue tone (never stark pure black)"
+      vibe: "Comfortable deep slate-blue tone (never stark #000000 pure black)"
     },
     multiSectionCustomization: {
-      sections: ["sidebar", "header", "chatPanel"],
+      sections: ["sidebar", "header", "panel"],
       rule: "Allow independent color customization per section within both light and dark modes"
     }
   },
@@ -92,51 +114,63 @@ export const CHAT_APP_MASTER_PLAN = {
    * 5. REAL-TIME PRESENCE (ONLINE / OFFLINE) & TYPING INDICATOR
    */
   realtimePresenceAndTyping: {
+    transport:
+      "Firebase Realtime Database (secret_rooms/<exactRoomKey>) with automatic BroadcastChannel/localStorage cross-tab sync fallback",
     presenceStatus: {
       states: ["online", "offline"],
-      displayInHeader: "Show both current status ('Online' or 'Offline' + last seen) clearly in the active chat header",
+      displayInHeader:
+        "Show 'Online · @username' or 'Offline · Last seen <time>' clearly in the active chat header, sidebar room status dots, and Room Presence drawer",
       updateRules: [
-        "Mark user 'online' when authenticated, PIN-verified, and inside active workspace",
-        "Mark user 'offline' (with timestamp) on tab close, disconnect, inactivity timeout, or Notes (Esc) lock"
+        "Mark user 'online' when authenticated, PIN-verified, and inside active room",
+        "Mark user 'offline' with lastSeen timestamp via onDisconnect, tab close, idle timeout (10 min), or Notes (Esc) lock"
       ]
     },
     typingIndicator: {
-      trigger: "When the other user types in the room composer",
-      display: "Show clear live indicator (e.g., '<username> is typing...') in header/chat status area",
+      trigger: "900ms typing heartbeat while user types in composer",
+      display:
+        "Live '<@username> is typing...' indicator in ChatHeader, Sidebar room preview, and animated 3-dot pill above the composer",
       debounceMs: 1800,
+      staleExpiryMs: 3500,
       clearOnSendOrEscape: true
     }
   },
 
   /**
-   * 6. CHAT BUBBLES, DATES, TIMESTAMPS, FIXED COMPOSER & '^' MENU
+   * 6. RESPONSIVE MOBILE VIEWPORT, BUBBLES, DATES, COMPOSER & '^' MENU
    */
   messagingUX: {
+    mobileKeyboardLock: {
+      mechanism:
+        "Bind .workspace-shell to window.visualViewport height and offsetTop so mobile header/taskbar and composer stay pinned while ONLY .messages-scroll-container scrolls",
+      inputZoomPrevention: "16px input font-size on mobile (<=768px) + auto-expanding textarea"
+    },
     bubbles: {
       incoming: {
         label: "udr",
-        style: "Purple-to-blue gradient background with white text"
+        style: "Purple-to-blue gradient background with crisp white text"
       },
       outgoing: {
         label: "idr",
-        style: "Dark grey background with white text"
+        style: "Dark grey (#2b2f38) background with crisp white text"
       },
-      smoothDelivery: "Animate newly sent/received messages smoothly into view and auto-scroll message list while keeping composer fixed at bottom"
+      smoothDelivery:
+        "Animate newly sent/received messages smoothly into view and auto-scroll message list"
     },
     datesAndTime: {
-      dateHeaders: "Group messages under date headers (e.g., Today, Yesterday, or formatted date)",
-      messageTimestamp: "Show send time on messages cleanly without clutter"
+      dateHeaders: "Group messages under WhatsApp-style date pills (Today, Yesterday, or formatted date)",
+      messageTimestamp: "Show 24h send time cleanly on every bubble"
     },
     hoverOrHoldMenu: {
-      trigger: "Mouse hover on desktop or press-and-hold on touch/mobile",
+      trigger: "Mouse hover on desktop, or tap / 380ms press-and-hold on touch/mobile",
       icon: "^",
-      actions: ["Reply", "Reactions", "Copy", "Delete"]
+      actions: ["Reactions", "Reply", "Copy", "Delete"]
     },
     fixedComposer: {
-      position: "Pinned/fixed at bottom of chat workspace; only chat history scrolls",
+      position: "Pinned at bottom of chat panel above safe-area / virtual keyboard; only chat history scrolls",
       controls: [
-        "Animated character / sticker picker (Telegram-style smooth animation on send)",
-        "Text input field (Enter to send, Shift+Enter for newline)",
+        "Animated character / sticker picker (Telegram-style spring animation)",
+        "File & image attachment picker with lightbox preview",
+        "Auto-growing textarea (Enter to send, Shift+Enter for newline)",
         "Send button"
       ]
     }
@@ -146,24 +180,28 @@ export const CHAT_APP_MASTER_PLAN = {
    * 7. SETTINGS DRAWER
    */
   settingsDrawer: {
-    primaryWrittenOptions: ["Jism", "Clear chat", "Delete chat", "Background"],
+    primaryWrittenOptions: ["Jism", "Background", "Message Sound", "Clear chat", "Delete chat"],
     backgroundCategories: {
-      gradients: "Preset gradient options",
-      colors: "Color circles only for direct shade selection",
-      images: "Preset images + dullness/dimming control for readable text",
-      particles: "Animated particles (stars, bubbles, petals/leaves, fireflies)",
+      gradients: "Preset warm, cool, and aqua-blush gradient atmospheres",
+      colors: "Pure color circles only (no text on circles) for direct shade selection",
+      images: "Preset scenes + dullness/dimming slider (0%-85%) for readable text",
+      particles: "Animated canvas particles (stars, bubbles, petals/leaves, fireflies, off)",
       fromGallery: "Upload image from device + dullness/dimming control"
     }
   },
 
   /**
-   * 8. SECURITY CHECKLIST
+   * 8. SECURITY & DEPLOYMENT
    */
   securityRules: {
-    encryption: "Encrypt message payloads before persistence/transport and decrypt only for authorized room members",
-    sanitization: "Escape/sanitize all user text, usernames, and room names to prevent XSS or script injection",
-    pinProtection: "Hash/verify 4-digit PIN cleanly and lock session on Esc or idle timeout",
-    dataDeletion: "Ensure 'Clear chat' and 'Delete chat' remove messages from active state and backing store"
+    encryption:
+      "Encrypt message payloads with room-scoped AES-GCM (with XOR-UTF8 fallback on non-HTTPS origins) before persistence/transport",
+    sanitization:
+      "Sanitize message text and handles while preserving exact raw room names (including spaces and casing)",
+    pinProtection: "SHA-256 hash/verify 4-digit PIN and lock session on Esc or idle timeout",
+    dataDeletion:
+      "Clear chat removes all room messages; Delete chat removes user membership and clears room if empty",
+    deploymentTargets: ["Firebase Hosting (firebase.json -> frontend/dist)", "Netlify (netlify.toml -> base frontend)"]
   }
 };
 
@@ -173,8 +211,8 @@ export const CHAT_APP_MASTER_PLAN = {
 export function buildSafeFeaturePrompt(taskDescription) {
   return [
     `TASK: ${taskDescription}`,
-    "FOLLOW CHAT_APP_MASTER_PLAN STRICTLY.",
-    "Do NOT remove or alter Light/Dark-only themes, card-free DSA tree layout, '^' hover/hold bubble menu, fixed bottom composer, 5 background categories, Online/Offline status, or live typing indicator.",
-    "Keep code modular, clean, and free of regressions."
+    "FOLLOW CHAT_APP_MASTER_PLAN (v2.0.0) STRICTLY.",
+    "Preserve Light/Dark-only themes, aqua-blush accents, card-free DSA tree layout (spine ending at Branch 03), exact space/case room matching, strict 2-person room limit, blank default workspace, WhatsApp-style mobile navigation, visualViewport fixed header/composer, '^' hover/hold bubble menu, 5 background categories, Online/Offline status, and live typing indicator.",
+    "Keep code modular, responsive, and free of regressions."
   ].join("\n");
 }
