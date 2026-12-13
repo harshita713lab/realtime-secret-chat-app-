@@ -39,6 +39,11 @@ export default function MessageInput({
     const val = e.target.value;
     setText(val);
 
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 112)}px`;
+    }
+
     if (val.trim().length > 0) {
       const now = Date.now();
       if (now - lastTypingEmitRef.current > 900) {
@@ -102,6 +107,9 @@ export default function MessageInput({
     setText('');
     setSelectedFile(null);
     setShowCharPicker(false);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     onTypingStop?.();
     onCancelReply?.();

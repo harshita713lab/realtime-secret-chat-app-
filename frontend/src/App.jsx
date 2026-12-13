@@ -1056,6 +1056,8 @@ export default function App() {
             onClose={() => setShowSettingsDrawer(false)}
             themeMode={themeMode}
             onSetThemeMode={handleSetThemeMode}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((prev) => !prev)}
             sectionColors={sectionColors}
             onSetSectionColor={handleSetSectionColor}
             onResetSectionColors={handleResetSectionColors}

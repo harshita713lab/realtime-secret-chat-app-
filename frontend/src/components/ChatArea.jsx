@@ -281,10 +281,11 @@ export default function ChatArea({
             position: 'relative',
             zIndex: 5,
             flex: 1,
+            overflowY: 'auto',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '1.5rem'
+            padding: '1.25rem'
           }}
         >
           <form

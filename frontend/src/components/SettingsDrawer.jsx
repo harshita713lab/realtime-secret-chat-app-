@@ -94,6 +94,8 @@ export default function SettingsDrawer({
   onClose,
   themeMode,
   onSetThemeMode,
+  soundEnabled,
+  onToggleSound,
   sectionColors,
   onSetSectionColor,
   onResetSectionColors,
@@ -215,6 +217,24 @@ export default function SettingsDrawer({
                 </div>
                 <span style={{ opacity: 0.6 }}>→</span>
               </button>
+
+              {onToggleSound && (
+                <button
+                  type="button"
+                  className="settings-menu-card"
+                  onClick={onToggleSound}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>Message Sound</div>
+                    <div style={{ fontSize: '0.74rem', opacity: 0.66, marginTop: '2px' }}>
+                      {soundEnabled ? 'Notification chime enabled' : 'Muted'}
+                    </div>
+                  </div>
+                  <span style={{ fontFamily: 'var(--font-code)', fontSize: '0.72rem', color: soundEnabled ? '#5eead4' : 'inherit', opacity: soundEnabled ? 1 : 0.6 }}>
+                    {soundEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
 
               {/* Clear chat */}
               {confirmAction === 'clear' ? (
