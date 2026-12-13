@@ -96,6 +96,7 @@ export default function SettingsDrawer({
   onSetThemeMode,
   soundEnabled,
   onToggleSound,
+  onSignOut,
   sectionColors,
   onSetSectionColor,
   onResetSectionColors,
@@ -342,6 +343,27 @@ export default function SettingsDrawer({
                   </div>
                   <span style={{ fontFamily: 'var(--font-code)', fontSize: '0.7rem', opacity: 0.62 }}>
                     DELETE
+                  </span>
+                </button>
+              )}
+
+              {onSignOut && (
+                <button
+                  type="button"
+                  className="settings-menu-card"
+                  onClick={() => {
+                    onSignOut();
+                    handleClose();
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>Sign out</div>
+                    <div style={{ fontSize: '0.74rem', opacity: 0.66, marginTop: '2px' }}>
+                      Log out of Firebase account &amp; switch user
+                    </div>
+                  </div>
+                  <span style={{ fontFamily: 'var(--font-code)', fontSize: '0.7rem', opacity: 0.62 }}>
+                    LOGOUT
                   </span>
                 </button>
               )}

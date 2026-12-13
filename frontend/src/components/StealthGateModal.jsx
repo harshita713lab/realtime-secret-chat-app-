@@ -3,14 +3,17 @@ import {
   auth,
   googleProvider,
   signInWithPopup,
-  signInAnonymously,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  isFirebaseConfigured,
+  isRtdbConfigured,
   rtdb,
   ref,
   get,
   set
 } from '../firebase';
 import {
-  deriveUidFromEmail,
   sanitizeHandle,
   hashPin,
   verifyPin
@@ -30,6 +33,32 @@ const RESERVED_HANDLES = new Set([
 const PIN_HASH_KEY = 'codex_stealth_pin_hash';
 const IDENTITY_CACHE_KEY = 'codex_stealth_identity';
 
+function formatAuthError(err) {
+  const code = err?.code || '';
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${window.location.hostname}" is not authorized in Firebase. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/user-not-found' || code === 'auth/wrong-password') {
+    return 'Invalid email or password. If you are new, switch to the Sign Up tab.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'This email is already registered. Switch to the Log In tab.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password must be at least 6 characters.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google sign-in popup was closed before completing login.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Popup was blocked by the browser. Please allow popups for this site and try again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'This sign-in method is disabled. Enable it in Firebase Console → Authentication → Sign-in method.';
+  }
+  return (err?.message || 'Authentication failed.').replace('Firebase: ', '');
+}
+
 export default function StealthGateModal({
   isOpen,
   firebaseUser,
@@ -37,26 +66,18 @@ export default function StealthGateModal({
   onCloseToNotes,
   onUnlocked
 }) {
-  const [step, setStep] = useState(1); // 1 = Identity & @username, 2 = 4-Digit PIN
-  const [email, setEmail] = useState(
-    existingIdentity?.email || firebaseUser?.email || ''
-  );
-  const [uid, setUid] = useState(
-    existingIdentity?.uid ||
-      firebaseUser?.uid ||
-      deriveUidFromEmail(existingIdentity?.email || firebaseUser?.email || '')
-  );
-  const [username, setUsername] = useState(existingIdentity?.username || '');
-  const [authProvider, setAuthProvider] = useState(
-    existingIdentity?.provider || (firebaseUser ? 'google' : 'email')
-  );
-  const [photoURL, setPhotoURL] = useState(
-    existingIdentity?.photoURL || firebaseUser?.photoURL || ''
-  );
+  const [step, setStep] = useState(1); // 1 = Firebase Auth & @username, 2 = 4-Digit PIN
+  const [authTab, setAuthTab] = useState('login'); // 'login' | 'signup' | 'google'
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [username, setUsername] = useState('');
+  const [authError, setAuthError] = useState('');
 
   const [handleStatus, setHandleStatus] = useState({
-    state: 'idle', // 'idle' | 'checking' | 'ok' | 'err' | 'warn'
-    message: 'Taken handles like @alex, @rahul, @admin are rejected.'
+    state: 'idle',
+    message: 'Choose a unique @username (letters, numbers, underscore).'
   });
 
   const [pinDigits, setPinDigits] = useState(['', '', '', '']);
@@ -69,52 +90,47 @@ export default function StealthGateModal({
   // Sync state when modal opens
   useEffect(() => {
     if (!isOpen) return;
-    const cachedRaw = localStorage.getItem(IDENTITY_CACHE_KEY);
-    let cached = null;
-    try {
-      cached = cachedRaw ? JSON.parse(cachedRaw) : null;
-    } catch {
-      cached = null;
-    }
-
-    const activeEmail = existingIdentity?.email || firebaseUser?.email || cached?.email || '';
-    const activeUid =
-      existingIdentity?.uid ||
-      firebaseUser?.uid ||
-      cached?.uid ||
-      deriveUidFromEmail(activeEmail);
-    const activeHandle = existingIdentity?.username || cached?.username || '';
-    const savedHash = localStorage.getItem(PIN_HASH_KEY) || '';
-
-    setEmail(activeEmail);
-    setUid(activeUid);
-    setUsername(activeHandle);
-    setStoredPinHash(savedHash);
+    setAuthError('');
     setPinDigits(['', '', '', '']);
     setPinFeedback({ type: 'muted', text: '' });
+    const savedHash = localStorage.getItem(PIN_HASH_KEY) || '';
+    setStoredPinHash(savedHash);
 
-    if (activeEmail && activeHandle && savedHash) {
-      setStep(2);
-      setTimeout(() => pinInputRefs[0].current?.focus(), 60);
+    if (firebaseUser) {
+      setEmail(firebaseUser.email || '');
+      // Check if this authenticated user already has a saved @username in RTDB or cache
+      const cachedHandle =
+        existingIdentity?.uid === firebaseUser.uid ? existingIdentity.username : '';
+
+      if (cachedHandle && savedHash) {
+        setUsername(cachedHandle);
+        setStep(2);
+        setTimeout(() => pinInputRefs[0].current?.focus(), 60);
+      } else {
+        setStep(1);
+        // Fetch username from RTDB if returning on a new device
+        if (isRtdbConfigured) {
+          get(ref(rtdb, `users/${firebaseUser.uid}/username`))
+            .then((snap) => {
+              if (snap.exists() && snap.val()) {
+                setUsername(snap.val());
+              }
+            })
+            .catch(() => {});
+        }
+      }
     } else {
       setStep(1);
     }
-  }, [isOpen, existingIdentity, firebaseUser]);
+  }, [isOpen, firebaseUser, existingIdentity]);
 
-  // Update derived UID whenever email changes (for email flow)
-  useEffect(() => {
-    if (authProvider === 'email' || !firebaseUser?.uid) {
-      setUid(deriveUidFromEmail(email));
-    }
-  }, [email, authProvider, firebaseUser]);
-
-  // Live handle syntax + uniqueness check
+  // Live @username uniqueness check against Firebase RTDB
   useEffect(() => {
     const clean = sanitizeHandle(username);
     if (!username.trim()) {
       setHandleStatus({
         state: 'idle',
-        message: 'Taken handles like @alex, @rahul, @admin are rejected.'
+        message: 'Choose a unique @username (3–16 lowercase letters, numbers, _).'
       });
       return;
     }
@@ -128,7 +144,7 @@ export default function StealthGateModal({
     if (RESERVED_HANDLES.has(clean)) {
       setHandleStatus({
         state: 'err',
-        message: `✕ @${clean} is already taken. Choose another handle.`
+        message: `✕ @${clean} is reserved. Choose another handle.`
       });
       return;
     }
@@ -138,30 +154,192 @@ export default function StealthGateModal({
 
     const timer = setTimeout(async () => {
       try {
-        const handleRef = ref(rtdb, `usernames/${clean}`);
-        const snap = await get(handleRef);
+        const snap = await get(ref(rtdb, `usernames/${clean}`));
         if (cancelled) return;
         if (snap.exists()) {
           const owner = snap.val();
-          if (owner?.uid && owner.uid !== uid) {
+          const currentUid = firebaseUser?.uid;
+          if (owner?.uid && owner.uid !== currentUid) {
             setHandleStatus({
               state: 'err',
-              message: `✕ @${clean} is already taken by another account.`
+              message: `✕ @${clean} is already taken by another user.`
             });
             return;
           }
         }
-      } catch {
-        // Offline / unconfigured RTDB fallback checks local registry
+        setHandleStatus({
+          state: 'ok',
+          message: `✓ @${clean} is available.`
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setHandleStatus({
+            state: 'ok',
+            message: `✓ @${clean} ready (RTDB check pending: ${err?.code || 'offline'}).`
+          });
+        }
+      }
+    }, 260);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [username, firebaseUser?.uid]);
+
+  if (!isOpen) return null;
+
+  const cleanHandle = sanitizeHandle(username);
+
+  const reserveHandleAndProceedToPin = async (authedUser) => {
+    const targetHandle = cleanHandle || sanitizeHandle(authedUser.displayName || authedUser.email?.split('@')[0] || '');
+    if (targetHandle.length < 3 || RESERVED_HANDLES.has(targetHandle)) {
+      setAuthError('Please enter an available @username (at least 3 characters) before continuing.');
+      return;
+    }
+
+    if (isRtdbConfigured) {
+      const handleRef = ref(rtdb, `usernames/${targetHandle}`);
+      const snap = await get(handleRef);
+      if (snap.exists() && snap.val()?.uid && snap.val().uid !== authedUser.uid) {
+        setHandleStatus({
+          state: 'err',
+          message: `✕ @${targetHandle} is already taken. Choose another handle.`
+        });
+        return;
+      }
+
+      await set(handleRef, {
+        uid: authedUser.uid,
+        email: (authedUser.email || '').toLowerCase(),
+        username: targetHandle,
+        updatedAt: Date.now()
+      });
+
+      await set(ref(rtdb, `users/${authedUser.uid}/profile`), {
+        uid: authedUser.uid,
+        email: (authedUser.email || '').toLowerCase(),
+        username: targetHandle,
+        updatedAt: Date.now()
+      });
+
+      await set(ref(rtdb, `users/${authedUser.uid}/username`), targetHandle);
+    }
+
+    const identityObj = {
+      email: (authedUser.email || '').toLowerCase(),
+      uid: authedUser.uid,
+      username: targetHandle,
+      provider: authedUser.providerData?.[0]?.providerId || 'firebase',
+      photoURL: authedUser.photoURL || ''
+    };
+    localStorage.setItem(IDENTITY_CACHE_KEY, JSON.stringify(identityObj));
+    setUsername(targetHandle);
+    setStep(2);
+    setPinDigits(['', '', '', '']);
+    setPinFeedback({ type: 'muted', text: '' });
+    setTimeout(() => pinInputRefs[0].current?.focus(), 60);
+  };
+
+  // Real Google Sign-In
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    if (!isFirebaseConfigured) {
+      setAuthError(
+        'Firebase Auth is not configured on this deployment. Add VITE_FIREBASE_* environment variables in Netlify and redeploy.'
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const gUser = result.user;
+      setEmail(gUser.email || '');
+
+      // Check if user already has a saved @username in RTDB
+      let resolvedHandle = cleanHandle;
+      if (!resolvedHandle && isRtdbConfigured) {
         try {
-          const localTaken = JSON.parse(localStorage.getItem('codex_taken_handles') || '{}');
-          if (localTaken[clean] && localTaken[clean] !== uid) {
-            if (!cancelled) {
-              setHandleStatus({
-                state: 'err',
-                message: `✕ @${clean} is already taken.`
-              });
-            }
+          const snap = await get(ref(rtdb, `users/${gUser.uid}/username`));
+          if (snap.exists() && snap.val()) {
+            resolvedHandle = sanitizeHandle(snap.val());
+            setUsername(resolvedHandle);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (resolvedHandle.length >= 3 && !RESERVED_HANDLES.has(resolvedHandle)) {
+        await reserveHandleAndProceedToPin(gUser);
+      } else {
+        setAuthError('Google account signed in! Now choose your unique @username below and click Continue.');
+      }
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Real Email + Password Log In / Sign Up
+  const handleEmailAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (!isFirebaseConfigured) {
+      setAuthError(
+        'Firebase Auth is not configured on this deployment. Add VITE_FIREBASE_* environment variables in Netlify and redeploy.'
+      );
+      return;
+    }
+
+    if (!email.trim() || !password) {
+      setAuthError('Please enter both email and password.');
+      return;
+    }
+
+    if (authTab === 'signup') {
+      if (password.length < 6) {
+        setAuthError('Password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthError('Passwords do not match.');
+        return;
+      }
+      if (cleanHandle.length < 3 || handleStatus.state === 'err') {
+        setAuthError('Please enter an available @username before signing up.');
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      const cred =
+        authTab === 'signup'
+          ? await createUserWithEmailAndPassword(auth, email.trim(), password)
+          : await signInWithEmailAndPassword(auth, email.trim(), password);
+
+      const authedUser = cred.user;
+
+      if (authTab === 'login' && cleanHandle.length < 3 && isRtdbConfigured) {
+        try {
+          const snap = await get(ref(rtdb, `users/${authedUser.uid}/username`));
+          if (snap.exists() && snap.val()) {
+            const savedHandle = sanitizeHandle(snap.val());
+            setUsername(savedHandle);
+            const identityObj = {
+              email: (authedUser.email || '').toLowerCase(),
+              uid: authedUser.uid,
+              username: savedHandle,
+              provider: 'password',
+              photoURL: authedUser.photoURL || ''
+            };
+            localStorage.setItem(IDENTITY_CACHE_KEY, JSON.stringify(identityObj));
+            setStep(2);
+            setBusy(false);
             return;
           }
         } catch {
@@ -169,114 +347,39 @@ export default function StealthGateModal({
         }
       }
 
-      if (!cancelled) {
-        setHandleStatus({
-          state: 'ok',
-          message: `✓ @${clean} is available and reserved for you.`
-        });
-      }
-    }, 240);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [username, uid]);
-
-  if (!isOpen) return null;
-
-  const emailValid = email.includes('@') && email.includes('.');
-  const cleanHandle = sanitizeHandle(username);
-  const canProceedStep1 =
-    emailValid && cleanHandle.length >= 3 && handleStatus.state === 'ok' && !busy;
-
-  const handleGoogleSignIn = async () => {
-    setBusy(true);
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const gUser = result.user;
-      const gEmail = gUser.email || `scholar.${Date.now().toString().slice(-4)}@gmail.com`;
-      setEmail(gEmail);
-      setUid(gUser.uid);
-      setAuthProvider('google');
-      setPhotoURL(gUser.photoURL || '');
-      if (!username.trim()) {
-        const suggested = sanitizeHandle(
-          gUser.displayName || gEmail.split('@')[0]
-        );
-        if (suggested.length >= 3 && !RESERVED_HANDLES.has(suggested)) {
-          setUsername(suggested);
-        }
-      }
-    } catch {
-      // Graceful local Google identity fallback when Firebase Auth domain/key isn't active
-      const randNum = Math.floor(100 + Math.random() * 899);
-      const fallbackEmail = `scholar.${randNum}@gmail.com`;
-      setEmail(fallbackEmail);
-      setUid(deriveUidFromEmail(fallbackEmail));
-      setAuthProvider('google');
-      if (!username.trim()) {
-        setUsername(`scholar_${randNum}`);
-      }
+      await reserveHandleAndProceedToPin(authedUser);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleContinueToPin = async () => {
-    if (!canProceedStep1) return;
+  // Already signed into Firebase Auth -> save @username and move to PIN
+  const handleContinueSignedIn = async () => {
+    if (!firebaseUser) return;
+    setAuthError('');
     setBusy(true);
     try {
-      // Ensure Firebase Auth session exists for RTDB rules even on email-only identity
-      if (auth && !auth.currentUser) {
-        try {
-          await signInAnonymously(auth);
-        } catch {
-          // Proceed cleanly if anonymous auth is disabled in console
-        }
-      }
-
-      // Reserve @username in RTDB and local registry
-      try {
-        const handleRef = ref(rtdb, `usernames/${cleanHandle}`);
-        const snap = await get(handleRef);
-        if (snap.exists() && snap.val()?.uid && snap.val().uid !== uid) {
-          setHandleStatus({
-            state: 'err',
-            message: `✕ @${cleanHandle} was just claimed. Pick another handle.`
-          });
-          setBusy(false);
-          return;
-        }
-        await set(handleRef, {
-          uid,
-          email: email.trim().toLowerCase(),
-          username: cleanHandle,
-          updatedAt: Date.now()
-        });
-      } catch {
-        // Store locally when offline
-        const localTaken = JSON.parse(localStorage.getItem('codex_taken_handles') || '{}');
-        localTaken[cleanHandle] = uid;
-        localStorage.setItem('codex_taken_handles', JSON.stringify(localTaken));
-      }
-
-      const identityObj = {
-        email: email.trim().toLowerCase(),
-        uid,
-        username: cleanHandle,
-        provider: authProvider,
-        photoURL
-      };
-      localStorage.setItem(IDENTITY_CACHE_KEY, JSON.stringify(identityObj));
-
-      setStep(2);
-      setPinDigits(['', '', '', '']);
-      setPinFeedback({ type: 'muted', text: '' });
-      setTimeout(() => pinInputRefs[0].current?.focus(), 60);
+      await reserveHandleAndProceedToPin(firebaseUser);
+    } catch (err) {
+      setAuthError(formatAuthError(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSwitchAccount = async () => {
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore
+    }
+    setEmail('');
+    setPassword('');
+    setConfirmPassword('');
+    setUsername('');
+    setAuthError('');
   };
 
   const submitPin = async (digitsArr = pinDigits) => {
@@ -285,15 +388,25 @@ export default function StealthGateModal({
       setPinFeedback({ type: 'warn', text: 'Please enter all 4 digits.' });
       return;
     }
+    if (!firebaseUser) {
+      setStep(1);
+      setAuthError('Please log in with Google or Email first.');
+      return;
+    }
 
     setBusy(true);
     try {
+      const resolvedHandle =
+        cleanHandle ||
+        sanitizeHandle(existingIdentity?.username || '') ||
+        sanitizeHandle(firebaseUser.email?.split('@')[0] || 'scholar');
+
       const identityObj = {
-        email: email.trim().toLowerCase(),
-        uid,
-        username: cleanHandle || sanitizeHandle(username) || 'scholar',
-        provider: authProvider,
-        photoURL
+        email: (firebaseUser.email || email || '').toLowerCase(),
+        uid: firebaseUser.uid,
+        username: resolvedHandle,
+        provider: firebaseUser.providerData?.[0]?.providerId || 'firebase',
+        photoURL: firebaseUser.photoURL || ''
       };
       localStorage.setItem(IDENTITY_CACHE_KEY, JSON.stringify(identityObj));
 
@@ -363,93 +476,291 @@ export default function StealthGateModal({
           <span className={`step-bar ${step === 1 ? 'active' : 'done'}`} />
           <span className={`step-bar ${step === 2 ? 'active' : ''}`} />
           <span className="gate-step-label">
-            {step === 1 ? 'Step 1 of 2 · Identity' : 'Step 2 of 2 · 4-Digit PIN'}
+            {step === 1 ? 'Step 1 of 2 · Firebase Login' : 'Step 2 of 2 · 4-Digit PIN'}
           </span>
         </div>
 
-        {/* STEP 1: GOOGLE / EMAIL + UNIQUE @USERNAME */}
+        {/* STEP 1: REAL GOOGLE / EMAIL+PASSWORD LOGIN + UNIQUE @USERNAME */}
         {step === 1 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div>
-              <h3 className="gate-heading">Workspace Identity</h3>
+              <h3 className="gate-heading">Sign In to Study Workspace</h3>
               <p className="gate-sub">
-                Generate your unique cryptographic ID via Google or Email and claim an available @username.
+                Authenticate with your Google account or Email &amp; Password, then claim your unique @username.
               </p>
             </div>
 
-            <button
-              type="button"
-              className="gate-google-btn"
-              onClick={handleGoogleSignIn}
-              disabled={busy}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24">
-                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
-                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
-                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
-                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
-              </svg>
-              <span>Continue with Google Account</span>
-            </button>
-
-            <div className="gate-divider">or email</div>
-
-            <div className="gate-field">
-              <label className="gate-label">Email Address</label>
-              <input
-                type="email"
-                className="gate-input"
-                placeholder="scholar@university.edu"
-                value={email}
-                onChange={(e) => {
-                  setAuthProvider('email');
-                  setEmail(e.target.value);
+            {!isFirebaseConfigured && (
+              <div
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '0.85rem',
+                  background: 'rgba(244, 63, 94, 0.14)',
+                  border: '1px solid rgba(251, 113, 133, 0.5)',
+                  color: '#fb7185',
+                  fontSize: '0.75rem',
+                  lineHeight: 1.45
                 }}
-              />
-              <div className="uid-row">
-                <span>Derived Unique ID:</span>
-                <span className="uid-badge">{uid || 'UID-PENDING'}</span>
+              >
+                Firebase env keys (`VITE_FIREBASE_*`) are missing on this site. Add them in Netlify → Environment variables and redeploy.
               </div>
-            </div>
+            )}
 
-            <div className="gate-field">
-              <label className="gate-label">Custom @username</label>
-              <div style={{ position: 'relative' }}>
-                <span
+            {authError && (
+              <div
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '0.85rem',
+                  background: 'rgba(244, 63, 94, 0.14)',
+                  border: '1px solid rgba(251, 113, 133, 0.5)',
+                  color: '#fb7185',
+                  fontSize: '0.75rem',
+                  lineHeight: 1.45
+                }}
+              >
+                {authError}
+              </div>
+            )}
+
+            {firebaseUser ? (
+              /* Signed into Firebase — pick/confirm @username and proceed */
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <div
                   style={{
-                    position: 'absolute',
-                    left: '0.85rem',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    fontSize: '0.88rem',
-                    opacity: 0.6,
-                    fontFamily: 'var(--font-code)'
+                    padding: '0.7rem 0.9rem',
+                    borderRadius: '0.85rem',
+                    background: 'rgba(45, 212, 191, 0.1)',
+                    border: '1px solid rgba(45, 212, 191, 0.35)',
+                    fontSize: '0.78rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem'
                   }}
                 >
-                  @
-                </span>
-                <input
-                  type="text"
-                  className="gate-input with-at"
-                  placeholder="your_handle"
-                  autoComplete="off"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value.replace(/^@+/, ''))}
-                />
-              </div>
-              <p className={`handle-feedback ${handleStatus.state === 'idle' || handleStatus.state === 'checking' ? 'muted' : handleStatus.state}`}>
-                {handleStatus.message}
-              </p>
-            </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, color: '#2dd4bf' }}>Signed in via Firebase</div>
+                    <div style={{ opacity: 0.82, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {firebaseUser.email || firebaseUser.uid}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSwitchAccount}
+                    style={{
+                      background: 'none',
+                      border: '1px solid var(--chat-border)',
+                      color: 'inherit',
+                      borderRadius: '0.6rem',
+                      padding: '0.28rem 0.55rem',
+                      fontSize: '0.7rem',
+                      cursor: 'pointer',
+                      flexShrink: 0
+                    }}
+                  >
+                    Switch
+                  </button>
+                </div>
 
-            <button
-              type="button"
-              className="gate-primary-btn"
-              disabled={!canProceedStep1}
-              onClick={handleContinueToPin}
-            >
-              {busy ? 'Reserving handle...' : 'Continue to 4-Digit PIN →'}
-            </button>
+                <div className="gate-field">
+                  <label className="gate-label">Your Unique @username</label>
+                  <div style={{ position: 'relative' }}>
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: '0.85rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        fontSize: '0.88rem',
+                        opacity: 0.6,
+                        fontFamily: 'var(--font-code)'
+                      }}
+                    >
+                      @
+                    </span>
+                    <input
+                      type="text"
+                      className="gate-input with-at"
+                      placeholder="your_handle"
+                      autoComplete="off"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value.replace(/^@+/, ''))}
+                    />
+                  </div>
+                  <p className={`handle-feedback ${handleStatus.state === 'idle' || handleStatus.state === 'checking' ? 'muted' : handleStatus.state}`}>
+                    {handleStatus.message}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  className="gate-primary-btn"
+                  disabled={cleanHandle.length < 3 || handleStatus.state === 'err' || busy}
+                  onClick={handleContinueSignedIn}
+                >
+                  {busy ? 'Saving handle...' : 'Continue to 4-Digit PIN →'}
+                </button>
+              </div>
+            ) : (
+              /* Not signed in yet: Log In / Sign Up / Google */
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem' }}>
+                  {[
+                    { id: 'login', label: 'Log In' },
+                    { id: 'signup', label: 'Sign Up' },
+                    { id: 'google', label: 'Google' }
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`bg-tab-btn ${authTab === t.id ? 'active' : ''}`}
+                      style={{ padding: '0.5rem 0.4rem', textAlign: 'center' }}
+                      onClick={() => {
+                        setAuthTab(t.id);
+                        setAuthError('');
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {authTab === 'google' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', paddingTop: '0.25rem' }}>
+                    <div className="gate-field">
+                      <label className="gate-label">Preferred @username (optional for returning users)</label>
+                      <div style={{ position: 'relative' }}>
+                        <span
+                          style={{
+                            position: 'absolute',
+                            left: '0.85rem',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            fontSize: '0.88rem',
+                            opacity: 0.6,
+                            fontFamily: 'var(--font-code)'
+                          }}
+                        >
+                          @
+                        </span>
+                        <input
+                          type="text"
+                          className="gate-input with-at"
+                          placeholder="your_handle"
+                          autoComplete="off"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value.replace(/^@+/, ''))}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="gate-google-btn"
+                      onClick={handleGoogleSignIn}
+                      disabled={busy}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                        <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+                        <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+                        <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                      </svg>
+                      <span>{busy ? 'Opening Google Account Picker...' : 'Continue with Google Account'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleEmailAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                    <div className="gate-field">
+                      <label className="gate-label">Email Address</label>
+                      <input
+                        type="email"
+                        className="gate-input"
+                        placeholder="you@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="gate-field">
+                      <label className="gate-label">Password</label>
+                      <input
+                        type="password"
+                        className="gate-input"
+                        placeholder={authTab === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                        minLength={6}
+                      />
+                    </div>
+
+                    {authTab === 'signup' && (
+                      <div className="gate-field">
+                        <label className="gate-label">Confirm Password</label>
+                        <input
+                          type="password"
+                          className="gate-input"
+                          placeholder="Re-enter password"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          required
+                          minLength={6}
+                        />
+                      </div>
+                    )}
+
+                    <div className="gate-field">
+                      <label className="gate-label">
+                        Custom @username {authTab === 'login' ? '(for first-time setup)' : ''}
+                      </label>
+                      <div style={{ position: 'relative' }}>
+                        <span
+                          style={{
+                            position: 'absolute',
+                            left: '0.85rem',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            fontSize: '0.88rem',
+                            opacity: 0.6,
+                            fontFamily: 'var(--font-code)'
+                          }}
+                        >
+                          @
+                        </span>
+                        <input
+                          type="text"
+                          className="gate-input with-at"
+                          placeholder="your_handle"
+                          autoComplete="off"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value.replace(/^@+/, ''))}
+                          required={authTab === 'signup'}
+                        />
+                      </div>
+                      <p className={`handle-feedback ${handleStatus.state === 'idle' || handleStatus.state === 'checking' ? 'muted' : handleStatus.state}`}>
+                        {handleStatus.message}
+                      </p>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="gate-primary-btn"
+                      disabled={busy}
+                    >
+                      {busy
+                        ? authTab === 'signup'
+                          ? 'Creating Account...'
+                          : 'Logging In...'
+                        : authTab === 'signup'
+                        ? 'Create Account & Continue →'
+                        : 'Log In & Continue →'}
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
           </div>
         ) : (
           /* STEP 2: 4-DIGIT PIN SETUP & VERIFICATION */
@@ -460,7 +771,7 @@ export default function StealthGateModal({
               </h3>
               <p className="gate-sub">
                 {storedPinHash
-                  ? `Enter your 4-digit PIN to unlock @${cleanHandle || 'scholar'}'s workspace.`
+                  ? `Enter your 4-digit PIN to unlock @${cleanHandle || existingIdentity?.username || 'scholar'}'s workspace.`
                   : 'Create a 4-digit PIN required before entering your personal study chat space.'}
               </p>
             </div>
@@ -494,7 +805,7 @@ export default function StealthGateModal({
                 className="gate-secondary-btn"
                 onClick={() => setStep(1)}
               >
-                ← Identity
+                ← Account
               </button>
               <button
                 type="button"

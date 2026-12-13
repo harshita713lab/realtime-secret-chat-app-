@@ -9,6 +9,8 @@ export default function Sidebar({
   unreadCounts = {},
   roomJoinError = '',
   onClearRoomJoinError,
+  isRtdbReady = false,
+  rtdbError = '',
   themeMode,
   customBgStyle,
   mobileOpen,
@@ -19,15 +21,27 @@ export default function Sidebar({
   onToggleTheme,
   onOpenSettings
 }) {
+  const [roomMode, setRoomMode] = useState('create'); // 'create' | 'join'
   const [roomInput, setRoomInput] = useState('');
   const [personInput, setPersonInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleConnectSubmit = async (e) => {
+  const handleRoomSubmit = async (e) => {
     e.preventDefault();
     const cleanRoom = sanitizeRoomName(roomInput);
     if (cleanRoom.length === 0) return;
-    const cleanPerson = personInput.trim() ? `@${sanitizeHandle(personInput) || personInput.trim().replace(/^@+/, '')}` : '';
-    const joined = await onConnectRoom({ roomName: cleanRoom, personName: cleanPerson });
+    const cleanPerson = personInput.trim()
+      ? `@${sanitizeHandle(personInput) || personInput.trim().replace(/^@+/, '')}`
+      : '';
+
+    setSubmitting(true);
+    const joined = await onConnectRoom({
+      roomName: cleanRoom,
+      personName: cleanPerson,
+      mode: roomMode
+    });
+    setSubmitting(false);
+
     if (joined) {
       setRoomInput('');
       setPersonInput('');
@@ -43,7 +57,10 @@ export default function Sidebar({
       {/* User Identity Pill & Quick Return */}
       <div className="sidebar-identity-bar">
         <div className="sidebar-user-meta">
-          <span className="presence-dot online" title="Online" />
+          <span
+            className={`presence-dot ${isRtdbReady && !rtdbError ? 'online' : 'offline'}`}
+            title={isRtdbReady && !rtdbError ? 'Firebase Cloud Sync Active' : 'Local Sync Only'}
+          />
           <div style={{ minWidth: 0 }}>
             <div
               style={{
@@ -60,14 +77,16 @@ export default function Sidebar({
             <div
               style={{
                 fontFamily: 'var(--font-code)',
-                fontSize: '0.68rem',
-                opacity: 0.62,
+                fontSize: '0.66rem',
+                color: isRtdbReady && !rtdbError ? '#2dd4bf' : '#fb7185',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis'
               }}
             >
-              {currentUser?.uid || 'UID-LOCAL'}
+              {isRtdbReady && !rtdbError
+                ? '● Live Firebase Sync'
+                : rtdbError || '○ Firebase Config Missing'}
             </div>
           </div>
         </div>
@@ -92,19 +111,41 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* Join / Create Shared Room Form */}
-      <form className="room-connector-box" onSubmit={handleConnectSubmit}>
-        <div className="connector-header">
-          <span>Connect Shared Room</span>
-          <span style={{ fontFamily: 'var(--font-code)', fontSize: '0.62rem', opacity: 0.7 }}>
-            Room + Person
-          </span>
+      {/* Create Room / Join Room Form */}
+      <form className="room-connector-box" onSubmit={handleRoomSubmit}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+          <button
+            type="button"
+            className={`bg-tab-btn ${roomMode === 'create' ? 'active' : ''}`}
+            style={{ padding: '0.42rem 0.5rem', textAlign: 'center', fontSize: '0.73rem' }}
+            onClick={() => {
+              setRoomMode('create');
+              onClearRoomJoinError?.();
+            }}
+          >
+            + Create Room
+          </button>
+          <button
+            type="button"
+            className={`bg-tab-btn ${roomMode === 'join' ? 'active' : ''}`}
+            style={{ padding: '0.42rem 0.5rem', textAlign: 'center', fontSize: '0.73rem' }}
+            onClick={() => {
+              setRoomMode('join');
+              onClearRoomJoinError?.();
+            }}
+          >
+            Join Room
+          </button>
         </div>
 
         <input
           type="text"
           className="compact-input"
-          placeholder="Exact room name (spaces/case match)"
+          placeholder={
+            roomMode === 'create'
+              ? 'New room name (spaces/case exact)'
+              : 'Exact room name to join'
+          }
           value={roomInput}
           onChange={(e) => {
             setRoomInput(e.target.value);
@@ -116,13 +157,21 @@ export default function Sidebar({
           <input
             type="text"
             className="compact-input"
-            placeholder="Person name (optional)"
+            placeholder="Partner @username (optional)"
             value={personInput}
             onChange={(e) => setPersonInput(e.target.value)}
           />
-          <button type="submit" className="connect-btn">
-            Connect
+          <button
+            type="submit"
+            className="connect-btn"
+            disabled={roomInput.length === 0 || submitting}
+          >
+            {submitting ? '...' : roomMode === 'create' ? 'Create' : 'Join'}
           </button>
+        </div>
+
+        <div style={{ fontSize: '0.66rem', opacity: 0.65, lineHeight: 1.35 }}>
+          Max 2 people per room. Small/capital letters, numbers &amp; spaces (&quot; &quot;) must match exactly.
         </div>
 
         {roomJoinError && (
@@ -144,7 +193,7 @@ export default function Sidebar({
 
       {/* Connected Rooms Header */}
       <div className="rooms-list-header">
-        <span>Connected Rooms</span>
+        <span>Your Rooms</span>
         <span style={{ fontFamily: 'var(--font-code)' }}>{rooms.length}</span>
       </div>
 
@@ -155,12 +204,12 @@ export default function Sidebar({
             style={{
               padding: '1.25rem 0.75rem',
               fontSize: '0.76rem',
-              opacity: 0.65,
+              opacity: 0.68,
               textAlign: 'center',
-              lineHeight: 1.5
+              lineHeight: 1.55
             }}
           >
-            No rooms joined yet. Enter an exact room name above (max 2 people per room).
+            No rooms yet. Use <strong>+ Create Room</strong> or <strong>Join Room</strong> above (max 2 people per room).
           </div>
         ) : (
           rooms.map((room) => {
@@ -229,7 +278,7 @@ export default function Sidebar({
                     >
                       {presence.typingLabel
                         ? presence.typingLabel
-                        : room.lastPreview || (room.person ? `with ${room.person}` : 'Shared room connected')}
+                        : room.lastPreview || (room.person ? `with ${room.person}` : 'Private 2-person room')}
                     </span>
                     {unread > 0 && (
                       <span

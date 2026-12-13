@@ -46,6 +46,7 @@ export default function ChatArea({
 
   const [replyToMessage, setReplyToMessage] = useState(null);
   const [menuState, setMenuState] = useState(null);
+  const [blankMode, setBlankMode] = useState('create'); // 'create' | 'join'
   const [blankRoomName, setBlankRoomName] = useState('');
   const [blankPersonName, setBlankPersonName] = useState('');
   const [joiningRoom, setJoiningRoom] = useState(false);
@@ -234,7 +235,11 @@ export default function ChatArea({
       : '';
 
     setJoiningRoom(true);
-    const joined = await onConnectRoom({ roomName: cleanRoom, personName: cleanPerson });
+    const joined = await onConnectRoom({
+      roomName: cleanRoom,
+      personName: cleanPerson,
+      mode: blankMode
+    });
     setJoiningRoom(false);
     if (joined) {
       setBlankRoomName('');
@@ -330,11 +335,36 @@ export default function ChatArea({
                 Blank Private Workspace · Max 2 People
               </div>
               <h3 className="font-editorial" style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700 }}>
-                Enter Room Name
+                {blankMode === 'create' ? 'Create Private Room' : 'Join Private Room'}
               </h3>
               <p style={{ margin: '0.3rem 0 0', fontSize: '0.78rem', opacity: 0.72, lineHeight: 1.5 }}>
                 Only the 2 people who enter the exact same room name share its chats. Other users see this blank page.
               </p>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+              <button
+                type="button"
+                className={`bg-tab-btn ${blankMode === 'create' ? 'active' : ''}`}
+                style={{ padding: '0.48rem', textAlign: 'center' }}
+                onClick={() => {
+                  setBlankMode('create');
+                  onClearRoomJoinError?.();
+                }}
+              >
+                + Create Room
+              </button>
+              <button
+                type="button"
+                className={`bg-tab-btn ${blankMode === 'join' ? 'active' : ''}`}
+                style={{ padding: '0.48rem', textAlign: 'center' }}
+                onClick={() => {
+                  setBlankMode('join');
+                  onClearRoomJoinError?.();
+                }}
+              >
+                Join Room
+              </button>
             </div>
 
             {roomJoinError && (
@@ -385,7 +415,11 @@ export default function ChatArea({
               className="gate-primary-btn"
               disabled={blankRoomName.length === 0 || joiningRoom}
             >
-              {joiningRoom ? 'Checking 2-Person Room...' : 'Enter Shared Room'}
+              {joiningRoom
+                ? 'Checking 2-Person Room...'
+                : blankMode === 'create'
+                ? 'Create & Enter Room'
+                : 'Join Shared Room'}
             </button>
           </form>
         </div>

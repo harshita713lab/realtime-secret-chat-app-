@@ -17,7 +17,9 @@ import {
 import {
   auth,
   rtdb,
+  isRtdbConfigured,
   onAuthStateChanged,
+  signOut,
   ref,
   onValue,
   set,
@@ -146,6 +148,7 @@ export default function App() {
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [rtdbError, setRtdbError] = useState('');
 
   const toastTimerRef = useRef(null);
   const idleTimerRef = useRef(null);
@@ -177,16 +180,41 @@ export default function App() {
     }
   }, [themeMode, sectionColors, particleMode, bgImageUrl, bgDullness]);
 
-  // Load ONLY the authenticated user's own connected rooms (others see blank default)
+  // Load ONLY the authenticated user's own connected rooms (localStorage + Firebase RTDB sync)
   useEffect(() => {
     if (!identity?.uid) {
       setRooms([]);
       setActiveRoomId(null);
       return;
     }
-    const userRooms = loadUserRooms(identity.uid);
-    setRooms(userRooms);
-    setActiveRoomId(userRooms.length > 0 ? userRooms[0].id : null);
+    const localRooms = loadUserRooms(identity.uid);
+    setRooms(localRooms);
+    setActiveRoomId(localRooms.length > 0 ? localRooms[0].id : null);
+
+    if (!isRtdbConfigured) return;
+    const userRoomsRef = ref(rtdb, `user_rooms/${identity.uid}`);
+    const unsubUserRooms = onValue(
+      userRoomsRef,
+      (snap) => {
+        setRtdbError('');
+        if (!snap.exists()) return;
+        const val = snap.val();
+        const remoteRooms = Object.values(val).filter(Boolean);
+        setRooms((prev) => {
+          const map = new Map();
+          remoteRooms.forEach((r) => map.set(r.id, r));
+          prev.forEach((r) => {
+            if (!map.has(r.id)) map.set(r.id, r);
+          });
+          return Array.from(map.values());
+        });
+      },
+      (err) => {
+        setRtdbError(err?.code || 'RTDB permission denied');
+      }
+    );
+
+    return () => unsubUserRooms();
   }, [identity?.uid]);
 
   // Persist user-scoped rooms whenever they change
@@ -647,10 +675,10 @@ export default function App() {
   };
 
   /**
-   * Connect / Enter Shared Room with STRICT MAX 2 PEOPLE LIMIT & Private Isolation.
-   * Returns true if joined, false if rejected (room full).
+   * Create or Join Shared Room with STRICT MAX 2 PEOPLE LIMIT & Private Isolation.
+   * Returns true if joined, false if rejected.
    */
-  const handleConnectRoom = async ({ roomName, personName }) => {
+  const handleConnectRoom = async ({ roomName, personName, mode = 'create' }) => {
     const cleanName = sanitizeRoomName(roomName);
     if (cleanName.length === 0 || !identity) return false;
     setRoomJoinError('');
@@ -658,22 +686,30 @@ export default function App() {
     const exactRoomKey = getExactRoomKey(cleanName);
     const safeUserKey = (identity.uid || identity.username).replace(/[^a-zA-Z0-9_-]/g, '_');
 
-    // Merge members from Firebase RTDB (if reachable) and local registry
     let membersList = getLocalRoomMembers(exactRoomKey);
-    try {
-      const snap = await get(ref(rtdb, `secret_rooms/${exactRoomKey}/members`));
-      if (snap.exists()) {
-        const data = snap.val();
-        membersList = Object.keys(data).map((k) => ({
-          id: k,
-          uid: data[k].uid || k,
-          username: data[k].username || k,
-          status: data[k].status || 'online',
-          lastSeen: data[k].lastSeen || Date.now()
-        }));
+    let roomExistsInCloud = false;
+
+    if (isRtdbConfigured) {
+      try {
+        const snap = await get(ref(rtdb, `secret_rooms/${exactRoomKey}/members`));
+        if (snap.exists()) {
+          roomExistsInCloud = true;
+          const data = snap.val();
+          membersList = Object.keys(data).map((k) => ({
+            id: k,
+            uid: data[k].uid || k,
+            username: data[k].username || k,
+            status: data[k].status || 'online',
+            lastSeen: data[k].lastSeen || Date.now()
+          }));
+        }
+        setRtdbError('');
+      } catch (err) {
+        const msg = err?.code || err?.message || 'Database read error';
+        setRtdbError(msg);
+        setRoomJoinError(`Firebase RTDB error (${msg}). Check Realtime Database Rules.`);
+        return false;
       }
-    } catch {
-      // Offline / local fallback uses membersList from localStorage
     }
 
     const isAlreadyMember = membersList.some(
@@ -682,6 +718,13 @@ export default function App() {
         m.uid === identity.uid ||
         String(m.username).toLowerCase() === String(identity.username).toLowerCase()
     );
+
+    if (mode === 'join' && !roomExistsInCloud && membersList.length === 0) {
+      const notFoundErr = `Room "${cleanName}" not found! Check exact spaces & capital/small letters, or click "+ Create Room".`;
+      setRoomJoinError(notFoundErr);
+      showToast(notFoundErr);
+      return false;
+    }
 
     if (!isAlreadyMember && membersList.length >= MAX_ROOM_MEMBERS) {
       const fullErr = `Room "${cleanName}" is FULL! Maximum ${MAX_ROOM_MEMBERS} people allowed per room.`;
@@ -704,10 +747,38 @@ export default function App() {
       : [...membersList, selfRecord];
     setLocalRoomMembers(exactRoomKey, nextMembers);
 
-    try {
-      await set(ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`), selfRecord);
-    } catch {
-      // ignore offline
+    const otherPeer = nextMembers.find((m) => m.id !== safeUserKey);
+    const derivedPerson = personName || (otherPeer ? `@${otherPeer.username}` : '');
+    const trimmedForInitials = cleanName.trim();
+
+    const newRoom = {
+      id: exactRoomKey,
+      name: cleanName,
+      person: derivedPerson,
+      initials: trimmedForInitials ? trimmedForInitials.slice(0, 2).toUpperCase() : '␣',
+      lastPreview: derivedPerson ? `Private room with ${derivedPerson}` : 'Private 2-person room',
+      lastTime: formatTimeShort()
+    };
+
+    if (isRtdbConfigured) {
+      try {
+        if (mode === 'create' && !roomExistsInCloud) {
+          await set(ref(rtdb, `secret_rooms/${exactRoomKey}/meta`), {
+            name: cleanName,
+            createdBy: identity.uid,
+            createdAt: Date.now(),
+            maxMembers: MAX_ROOM_MEMBERS
+          });
+        }
+        await set(ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`), selfRecord);
+        await set(ref(rtdb, `user_rooms/${identity.uid}/${exactRoomKey}`), newRoom);
+        setRtdbError('');
+      } catch (err) {
+        const msg = err?.code || err?.message || 'Database write error';
+        setRtdbError(msg);
+        setRoomJoinError(`Firebase RTDB error (${msg}). Check Realtime Database Rules.`);
+        return false;
+      }
     }
 
     const existingInUserList = rooms.find((r) => r.id === exactRoomKey || r.name === cleanName);
@@ -725,19 +796,6 @@ export default function App() {
       return true;
     }
 
-    const otherPeer = nextMembers.find((m) => m.id !== safeUserKey);
-    const derivedPerson = personName || (otherPeer ? `@${otherPeer.username}` : '');
-    const trimmedForInitials = cleanName.trim();
-
-    const newRoom = {
-      id: exactRoomKey,
-      name: cleanName,
-      person: derivedPerson,
-      initials: trimmedForInitials ? trimmedForInitials.slice(0, 2).toUpperCase() : '␣',
-      lastPreview: derivedPerson ? `Private room with ${derivedPerson}` : 'Private 2-person room',
-      lastTime: formatTimeShort()
-    };
-
     setRooms((prev) => [newRoom, ...prev]);
     setMessagesByRoom((prev) => ({
       ...prev,
@@ -745,7 +803,7 @@ export default function App() {
     }));
     setActiveRoomId(newRoom.id);
     setMobileView('chat');
-    showToast(`Connected to #${cleanName}`);
+    showToast(mode === 'create' ? `Created & entered #${cleanName}` : `Joined #${cleanName}`);
     return true;
   };
 
@@ -973,12 +1031,28 @@ export default function App() {
     try {
       await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/members/${safeUserKey}`));
       await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/typing/${safeUserKey}`));
+      await remove(ref(rtdb, `user_rooms/${identity.uid}/${exactRoomKey}`));
       if (updatedLocalMembers.length === 0) {
         await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/messages`));
+        await remove(ref(rtdb, `secret_rooms/${exactRoomKey}/meta`));
       }
     } catch {
       // ignore
     }
+  };
+
+  const handleSignOut = async () => {
+    await handleQuickReturnAndLock();
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore
+    }
+    localStorage.removeItem('codex_stealth_identity');
+    setIdentity(null);
+    setRooms([]);
+    setActiveRoomId(null);
+    setMessagesByRoom({});
   };
 
   const currentMessages = activeRoom ? messagesByRoom[activeRoom.id] || [] : [];
@@ -1027,6 +1101,8 @@ export default function App() {
             unreadCounts={unreadCounts}
             roomJoinError={roomJoinError}
             onClearRoomJoinError={() => setRoomJoinError('')}
+            isRtdbReady={isRtdbConfigured}
+            rtdbError={rtdbError}
             themeMode={themeMode}
             customBgStyle={activeSectionStyle.sidebar}
             mobileOpen={mobileSidebarOpen}
@@ -1101,6 +1177,7 @@ export default function App() {
             onSetThemeMode={handleSetThemeMode}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            onSignOut={handleSignOut}
             sectionColors={sectionColors}
             onSetSectionColor={handleSetSectionColor}
             onResetSectionColors={handleResetSectionColors}
