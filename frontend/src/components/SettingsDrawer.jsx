@@ -355,7 +355,7 @@ export default function SettingsDrawer({
                 <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.72 }}>
                   Theme Mode (2 Modes Only)
                 </span>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '0.6rem' }}>
                   <button
                     type="button"
                     className="sidebar-footer-btn"
@@ -482,7 +482,7 @@ export default function SettingsDrawer({
                   <p style={{ fontSize: '0.76rem', opacity: 0.72, margin: 0 }}>
                     Curated warm, cool &amp; aqua blush atmospheres
                   </p>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '0.65rem' }}>
                     {GRADIENT_PRESETS.map((g) => (
                       <button
                         key={g.name}
@@ -555,7 +555,7 @@ export default function SettingsDrawer({
                   <p style={{ fontSize: '0.76rem', opacity: 0.72, margin: 0 }}>
                     Preset scenes with adjustable dullness for crisp readability
                   </p>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '0.65rem' }}>
                     {PRESET_IMAGES.map((img) => (
                       <button
                         key={img.name}
@@ -608,7 +608,7 @@ export default function SettingsDrawer({
                   <p style={{ fontSize: '0.76rem', opacity: 0.72, margin: 0 }}>
                     Ambient live particle layer over your workspace
                   </p>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: '0.6rem' }}>
                     {PARTICLE_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
@@ -618,7 +618,7 @@ export default function SettingsDrawer({
                           onToast?.(`Particles: ${opt.id}`);
                         }}
                         style={{
-                          gridColumn: opt.id === 'none' ? 'span 2' : 'auto',
+                          gridColumn: opt.id === 'none' ? '1 / -1' : 'auto',
                           padding: '0.75rem',
                           borderRadius: '0.9rem',
                           border:
