@@ -129,7 +129,7 @@ export default function ChatHeader({
 
           <button
             type="button"
-            className={`header-icon-btn ${soundEnabled ? 'active' : ''}`}
+            className={`header-icon-btn hide-on-xs ${soundEnabled ? 'active' : ''}`}
             onClick={onToggleSound}
             title={soundEnabled ? 'Sound On' : 'Muted'}
           >
@@ -147,11 +147,12 @@ export default function ChatHeader({
 
           <button
             type="button"
-            className="pill-action-btn hide-on-mobile"
+            className="pill-action-btn header-esc-pill"
             onClick={onQuickReturn}
             title="Return to DSA Notes (Esc)"
           >
-            Notes (Esc)
+            <span className="hide-on-mobile">Notes (Esc)</span>
+            <span className="show-on-mobile">Esc</span>
           </button>
 
           <button

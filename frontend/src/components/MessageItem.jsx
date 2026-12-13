@@ -10,6 +10,7 @@ export default function MessageItem({
   onReact,
   onImageClick
 }) {
+  const [touchSelected, setTouchSelected] = React.useState(false);
   const holdTimerRef = useRef(null);
   const chevronRef = useRef(null);
 
@@ -39,14 +40,21 @@ export default function MessageItem({
   const startHold = () => {
     clearTimeout(holdTimerRef.current);
     holdTimerRef.current = setTimeout(() => {
+      setTouchSelected(true);
       if (chevronRef.current) {
         onOpenMenu(message, chevronRef.current);
       }
-    }, 420);
+    }, 380);
   };
 
   const cancelHold = () => {
     clearTimeout(holdTimerRef.current);
+  };
+
+  const handleTouchTap = (e) => {
+    if (e.pointerType === 'touch') {
+      setTouchSelected((prev) => !prev);
+    }
   };
 
   const reactionEntries = message.reactions
@@ -59,9 +67,12 @@ export default function MessageItem({
     <div className={`message-row ${isOutgoing ? 'outgoing' : 'incoming'}`}>
       {message.isCharacter ? (
         <div
-          className={`msg-bubble-wrap character-only ${isMenuOpenForMsg ? 'show-actions' : ''}`}
+          className={`msg-bubble-wrap character-only ${isMenuOpenForMsg || touchSelected ? 'show-actions' : ''}`}
           onPointerDown={startHold}
-          onPointerUp={cancelHold}
+          onPointerUp={(e) => {
+            cancelHold();
+            handleTouchTap(e);
+          }}
           onPointerLeave={cancelHold}
         >
           <button
@@ -90,10 +101,13 @@ export default function MessageItem({
       ) : (
         <div
           className={`msg-bubble-wrap ${isOutgoing ? 'bubble-idr' : 'bubble-udr'} ${
-            isMenuOpenForMsg ? 'show-actions' : ''
+            isMenuOpenForMsg || touchSelected ? 'show-actions' : ''
           }`}
           onPointerDown={startHold}
-          onPointerUp={cancelHold}
+          onPointerUp={(e) => {
+            cancelHold();
+            handleTouchTap(e);
+          }}
           onPointerLeave={cancelHold}
         >
           {/* '^' Trigger: Only visible on hover (desktop) or press-and-hold (mobile) */}
@@ -121,7 +135,7 @@ export default function MessageItem({
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
-                  maxWidth: '220px'
+                  maxWidth: '100%'
                 }}
               >
                 {message.replyTo.text || (message.replyTo.file ? 'Attachment' : 'Message')}

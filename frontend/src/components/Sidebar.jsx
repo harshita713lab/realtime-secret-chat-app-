@@ -70,14 +70,24 @@ export default function Sidebar({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="pill-action-btn"
-          onClick={onQuickReturn}
-          title="Return to DSA Notes (Esc)"
-        >
-          Notes (Esc)
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
+          <button
+            type="button"
+            className="pill-action-btn"
+            onClick={onQuickReturn}
+            title="Return to DSA Notes (Esc)"
+          >
+            Notes (Esc)
+          </button>
+          <button
+            type="button"
+            className="mobile-sidebar-close-btn"
+            onClick={onCloseMobile}
+            title="Close sidebar"
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       {/* Join / Create Shared Room Form */}

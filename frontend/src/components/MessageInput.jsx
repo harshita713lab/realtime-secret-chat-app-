@@ -132,7 +132,7 @@ export default function MessageInput({
       {/* Reply Preview Bar */}
       {replyToMessage && (
         <div className="reply-preview-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flex: 1 }}>
             <span
               style={{
                 width: '3px',
@@ -142,7 +142,7 @@ export default function MessageInput({
                 flexShrink: 0
               }}
             />
-            <div style={{ minWidth: 0 }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontWeight: 700, color: '#5eead4', fontSize: '0.75rem' }}>
                 Replying to {replyToMessage.senderName}
               </div>
@@ -152,7 +152,7 @@ export default function MessageInput({
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
-                  maxWidth: '42vw'
+                  width: '100%'
                 }}
               >
                 {replyToMessage.isCharacter
